@@ -6,8 +6,10 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
+from one_dragon.base.geometry.rectangle import Rect
 from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
 from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon.base.screen.screen_area import ScreenArea
@@ -345,3 +347,137 @@ def test_tinman_only_already_selected_never_reconfirms(
     assert app.dialog_choose_coffee().is_fail
     factory.assert_not_called()
     app.ctx.controller.btn_tap.assert_not_called()
+
+
+def _footer_match(x: int, width: int) -> MatchResultList:
+    matches = MatchResultList(only_best=False)
+    matches.append(MatchResult(1, x, 10, width, 30))
+    return matches
+
+
+@pytest.fixture
+def free_coffee_footer(app: CoffeeApp) -> dict[str, MatchResultList]:
+    """用合成底栏、颜色及文本框回放原点单节点。"""
+    app.config.transport_point = CoffeeTransportPoint.POINT_1.value.value
+    app.chosen_coffee = SimpleNamespace(coffee_name='汀曼特调')
+    app.ctx.compendium_service.name_2_coffee = {'汀曼特调': app.chosen_coffee}
+    app.last_screenshot = np.zeros((240, 520, 3), dtype=np.uint8)
+    app.last_screenshot[130:160, 225:250] = (30, 200, 30)
+    cards, details, footer = Rect(0, 0, 520, 50), Rect(0, 60, 520, 110), Rect(0, 120, 520, 180)
+    areas = {'手柄-咖啡卡名': cards, '手柄-当前咖啡详情': details, '手柄-免费点单提示': footer}
+    app.ctx.screen_loader.get_area.side_effect = lambda screen, name: SimpleNamespace(rect=areas[name])
+    matches = {
+        'Q每日免费一杯': _footer_match(30, 165),
+        'A': _footer_match(225, 25),
+        '点单': _footer_match(340, 60),
+    }
+    readings = {
+        cards: {'汀曼特调': _footer_match(90, 85)},
+        details: {'汀曼特调': _footer_match(90, 85)},
+        footer: matches,
+    }
+    app.ctx.ocr.crop_and_run_ocr.side_effect = lambda image, rect: readings[rect]
+    app.ctx.ocr.run_ocr.return_value = {'每日免费一杯': _footer_match(5, 122)}
+    return matches
+
+
+def test_sixth_street_tinman_rechecks_icon_and_posts_one_mocked_order(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList],
+) -> None:
+    """左图标连读须复读正文，且重复进入节点不能再次点单。"""
+    assert app.order_coffee().status == CoffeeApp.STATUS_MACOS_LIST_ORDERED
+    app.ctx.ocr.run_ocr.assert_called_once()
+    assert app.ctx.ocr.run_ocr.call_args.args[0].shape == (60, 143, 3)
+    assert app.order_coffee().is_fail
+    app.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_sixth_street_clean_free_label_needs_no_second_ocr(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList],
+) -> None:
+    free_coffee_footer['每日免费一杯'] = free_coffee_footer.pop('Q每日免费一杯')
+    assert app.order_coffee().is_success
+    app.ctx.ocr.run_ocr.assert_not_called()
+    app.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_sixth_street_clean_free_label_allows_unrelated_text(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList],
+) -> None:
+    free_coffee_footer['每日免费一杯'] = free_coffee_footer.pop('Q每日免费一杯')
+    free_coffee_footer['返回'] = _footer_match(410, 60)
+    assert app.order_coffee().is_success
+    app.ctx.ocr.run_ocr.assert_not_called()
+    app.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+@pytest.mark.parametrize('conflict', [
+    '付费点单', '收费100', '今日次数已用完', '每日免费已用尽', '今日已喝',
+    '每日免费一杯不可用', '点单禁用', '无法点单', ' A ',
+])
+def test_sixth_street_clean_free_label_rejects_conflicts(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList], conflict: str,
+) -> None:
+    free_coffee_footer['每日免费一杯'] = free_coffee_footer.pop('Q每日免费一杯')
+    free_coffee_footer[conflict] = _footer_match(410, 60)
+    assert app.order_coffee().is_fail
+    app.ctx.ocr.run_ocr.assert_not_called()
+    app.ctx.controller.btn_tap.assert_not_called()
+
+
+@pytest.mark.parametrize(('remove', 'extra'), [
+    ('Q每日免费一杯', '付费点单'),
+    ('Q每日免费一杯', 'Q每日免费一杯已用完'),
+    ('Q每日免费一杯', '不再享受每日免费一杯'),
+    ('Q每日免费一杯', 'O每日免费一杯'),
+    ('Q每日免费一杯', None),
+    ('点单', None),
+    ('A', None),
+    (None, ' A '),
+    (None, '已喝过'),
+    (None, '收费100'),
+    (None, '返回'),
+    (None, ' 点单 '),
+])
+def test_sixth_street_rejects_incomplete_or_conflicting_footer(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList], remove: str | None, extra: str | None,
+) -> None:
+    if remove is not None:
+        del free_coffee_footer[remove]
+    if extra is not None:
+        free_coffee_footer[extra] = _footer_match(105, 48)
+    assert app.order_coffee().is_fail
+    app.ctx.ocr.run_ocr.assert_not_called()
+    app.ctx.controller.btn_tap.assert_not_called()
+
+
+@pytest.mark.parametrize('ambiguous', [False, True])
+def test_sixth_street_rejects_gray_or_multiple_a(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList], ambiguous: bool,
+) -> None:
+    if ambiguous:
+        free_coffee_footer['A'].append(MatchResult(1, 260, 10, 25, 30))
+    else:
+        app.last_screenshot[130:160, 225:250] = (128, 128, 128)
+    assert app.order_coffee().is_fail
+    app.ctx.ocr.run_ocr.assert_not_called()
+    app.ctx.controller.btn_tap.assert_not_called()
+
+
+@pytest.mark.parametrize('body', ['每日免费一杯已用完', '每日免费一', ''])
+def test_sixth_street_recheck_requires_full_free_text(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList], body: str,
+) -> None:
+    app.ctx.ocr.run_ocr.return_value = {body: _footer_match(0, 100)} if body else {}
+    assert app.order_coffee().is_fail
+    app.ctx.controller.btn_tap.assert_not_called()
+
+
+def test_sixth_street_icon_recheck_requires_tinman(
+    app: CoffeeApp, free_coffee_footer: dict[str, MatchResultList],
+) -> None:
+    assert not coffee_menu.can_order_free_coffee(app, selected_coffee='浓缩咖啡')
+    app.ctx.ocr.run_ocr.assert_not_called()
+    free_coffee_footer['每日免费一杯'] = free_coffee_footer.pop('Q每日免费一杯')
+    assert coffee_menu.can_order_free_coffee(app, selected_coffee='浓缩咖啡')
+    app.ctx.ocr.run_ocr.assert_not_called()
