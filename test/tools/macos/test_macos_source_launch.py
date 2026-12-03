@@ -48,6 +48,8 @@ def test_macos_resource_checks_skip_launcher_and_keep_models_and_plugins(
         model_config=SimpleNamespace(needs_model_download=needs_models),
         env_config=SimpleNamespace(plugin_update_notify=True),
         factory_manager=SimpleNamespace(third_party_plugins=[]),
+        plugin_market_service=Mock(),
+        plugin_subscription_config=Mock(),
     )
 
     coordinator = resource_update_coordinator.ResourceUpdateCoordinator(
