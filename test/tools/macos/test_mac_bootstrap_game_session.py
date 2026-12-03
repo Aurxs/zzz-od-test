@@ -742,3 +742,20 @@ def test_dawn_login_event_only_returns_with_full_evidence(
         session.controller.btn_tap.assert_not_called()
     else:
         session.controller.btn_tap.assert_called_once_with('east')
+
+
+def test_story_early_unlock_returns_once_only_with_back_hint(session: SimpleNamespace) -> None:
+    """新章弹窗须同时看见解锁说明、解锁按钮与 B 返回。"""
+    event = {'登录后-活动说明': '点击按钮并提前解锁最新剧情', '登录后-活动卡片': 'X 提前解锁',
+             '登录后-活动按键': 'B 返回'}
+    for missing in event:
+        show(session, 'event', {key: value for key, value in event.items() if key != missing})
+        session.operation.prepare_session()
+        session.controller.btn_tap.assert_not_called()
+    for _ in range(2):
+        show(session, 'event', event)
+        session.operation.prepare_session()
+    show(session, 'world-gamepad', {'大世界-手柄提示': 'LT'})
+    assert session.operation.prepare_session().is_success
+    session.controller.btn_tap.assert_called_once_with('east')
+    session.pointer.click.assert_not_called()
