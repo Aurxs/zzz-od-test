@@ -140,13 +140,13 @@ def test_dodge_cleanup_runs_base_after_session_failure(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize('mode,allowed', [('无报酬模式OFF剩余奖励次数:0/3', True), ('无报酬模式ON剩余奖励次数:0/3', False), ('无报酬模式OFF剩余奖励次数:1/3', False)])
-def test_unrewarded_preparation_never_uses_free_reward_or_energy(mode: str, allowed: bool) -> None:
+def test_unrewarded_preparation_never_uses_free_reward_or_energy(mode: str, allowed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     from zzz_od.operation.gamepad.notorious_hunt import GamepadHuntPrepare
 
     op = GamepadHuntPrepare(context(), SimpleNamespace(mission_type_name='库萨里库', predefined_team_idx=-1), unrewarded=True)
     op._after_round_wait = Mock()
     op.navigation._read_area = Mock(return_value=(None, {mode: []}))
-    op.navigation._text_rect = Mock(return_value=Mock())
+    monkeypatch.setattr('zzz_od.operation.gamepad.notorious_hunt.hunt_title_selected', lambda *_: True)
     assert op.check_target().is_success is allowed
     op.ctx.controller.btn_tap.assert_not_called()
 
