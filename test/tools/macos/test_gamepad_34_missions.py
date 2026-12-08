@@ -56,6 +56,10 @@ def test_story_name_requires_unique_mission(title: str, expected: str | None) ->
     assert match_charge_mission(title, '恶名狩猎') == expected
 
 
+def test_expert_challenge_alias_uses_original_plan_target() -> None:
+    assert match_charge_mission('复写体·特里薇亚', '专业挑战室') == '复写体·僭越者'
+
+
 def test_weekly_hunt_selects_hidden_title_and_rechecks_detail(monkeypatch: pytest.MonkeyPatch) -> None:
     target = '新生之结·无名容盏'
     ctx = SimpleNamespace(run_context=Mock(), controller=Mock())
