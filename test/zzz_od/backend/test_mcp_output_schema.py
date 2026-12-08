@@ -319,6 +319,7 @@ def test_output_schema_matches_runtime_returns(monkeypatch) -> None:
         return FlowAmbiguousResult(ambiguous=True, count=2, candidates=['a.FakeOp', 'b.FakeOp'])
 
     monkeypatch.setattr(operation_flow, 'describe_operation_flow', _fake_describe_operation_flow)
+    monkeypatch.setattr(app_mod, 'sys', SimpleNamespace(platform='win32'))
 
     backend = _mock_backend()
     mcp = create_mcp_server(backend)

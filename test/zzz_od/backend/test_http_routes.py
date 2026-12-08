@@ -237,16 +237,19 @@ async def test_handle_game_close_error() -> None:
     assert resp.status_code == 503
 
 
-def test_route_dispatch_game_close_ok() -> None:
+def test_route_dispatch_game_close_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     """经路由层分发 POST /game/close,应返回 200 + result 文本。"""
+    from types import SimpleNamespace
+
     from starlette.testclient import TestClient
 
-    from zzz_od.backend.http.routes import register_http_routes
+    from zzz_od.backend.http import routes
 
+    monkeypatch.setattr(routes, 'sys', SimpleNamespace(platform='win32'))
     mcp = MCPServer("test")
     backend = MagicMock()
     backend.close_game.return_value = "已发送关闭游戏信号,可用 check_game_window 验证"
-    register_http_routes(mcp, backend)
+    routes.register_http_routes(mcp, backend)
     client = TestClient(mcp.streamable_http_app())
     resp = client.post("/game/close")
     assert resp.status_code == 200

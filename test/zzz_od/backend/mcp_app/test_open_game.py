@@ -5,6 +5,7 @@
 
 import asyncio
 from concurrent.futures import Future
+from types import SimpleNamespace
 
 import pytest
 from mcp_scene import _mock_backend
@@ -13,6 +14,15 @@ from one_dragon.base.operation.operation_base import OperationResult
 from zzz_od.backend.backend_context import RunStartRefusedError
 from zzz_od.backend.mcp import app as app_mod
 from zzz_od.backend.schemas import RunFinishOut, RunStartOut
+from zzz_od.operation.enter_game import game_session_entry
+
+
+@pytest.fixture(autouse=True)
+def windows_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """此处验证 Windows 的打开游戏及分步登录路径。"""
+    windows = SimpleNamespace(platform='win32')
+    monkeypatch.setattr(app_mod, 'sys', windows)
+    monkeypatch.setattr(game_session_entry, 'sys', windows)
 
 
 def test_open_game_nonblock_returns_started() -> None:

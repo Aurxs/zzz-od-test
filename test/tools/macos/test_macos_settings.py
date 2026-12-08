@@ -7,13 +7,17 @@ import pytest
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
+from one_dragon_qt.utils import gamepad_hint
 from one_dragon_qt.view.setting import (
     setting_custom_interface,
     setting_env_interface,
     setting_push_interface,
 )
-from zzz_od.application.world_patrol.world_patrol_app_setting import WorldPatrolAppSetting
+from zzz_od.application.world_patrol.world_patrol_app_setting import (
+    WorldPatrolAppSetting,
+)
 from zzz_od.gui.app_setting import world_patrol_combined_setting_interface
+from zzz_od.gui.view.devtools import operation_debug_interface
 from zzz_od.gui.view.setting import app_setting_interface
 
 
@@ -52,6 +56,29 @@ def test_macos_world_patrol_settings_only_offer_configuration(
     assert [page.objectName() for page in interface.sub_interfaces] == [
         'world_patrol_setting_interface', 'world_patrol_route_list_interface',
     ]
+    interface.close()
+
+
+def test_macos_operation_debug_cannot_check_or_queue_windows_driver(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """读取旧的后台配置也不会触发 Windows 安装入口。"""
+    mac = SimpleNamespace(platform='darwin')
+    monkeypatch.setattr(gamepad_hint, 'sys', mac)
+    monkeypatch.setattr(operation_debug_interface, 'sys', mac)
+    check_driver = Mock()
+    monkeypatch.setattr(operation_debug_interface, 'check_background_mode_available', check_driver)
+
+    interface = operation_debug_interface.OperationDebugInterface(Mock())
+    top = interface.get_widget_at_top()
+    interface._on_background_mode_changed(True)
+    assert interface.background_mode_opt.isHidden()
+    check_driver.assert_not_called()
+    assert gamepad_hint.check_background_mode_available(top) is False
+    parent = Mock()
+    assert gamepad_hint.enqueue_vigembus_installer(parent) is None
+    parent.window.assert_not_called()
+    top.close()
     interface.close()
 
 

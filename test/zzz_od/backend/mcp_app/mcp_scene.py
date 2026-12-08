@@ -17,15 +17,16 @@ prepend 导入模式会把测试文件所在目录加进模块搜索路径。
 
 from collections.abc import Callable
 from concurrent.futures import Future
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from zzz_od.backend.backend_context import ZzzBackendContext
-from zzz_od.backend.mcp.app import create_mcp_server
+from zzz_od.backend.mcp import app
 from zzz_od.backend.schemas import RunStatusResult, RunStopResult
 
 
 def _mcp_with_backend() -> tuple[object, MagicMock]:
-    """构造一个 MCP 服务器与对应的伪造 backend。
+    """构造 Windows MCP 服务器与对应的伪造 backend，保留桌面工具覆盖。
 
     Returns:
         ``(mcp, backend)`` 元组：mcp 为注册了全部 game 工具的 MCPServer 实例
@@ -34,7 +35,8 @@ def _mcp_with_backend() -> tuple[object, MagicMock]:
         backend 为 MagicMock，可在测试中配置其方法返回值或副作用。
     """
     backend = MagicMock()
-    mcp = create_mcp_server(backend)
+    with patch.object(app, 'sys', SimpleNamespace(platform='win32')):
+        mcp = app.create_mcp_server(backend)
     return mcp, backend
 
 

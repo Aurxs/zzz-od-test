@@ -24,6 +24,7 @@ from zzz_od.backend.backend_context import (
     ScreenInfoError,
     ZzzBackendContext,
 )
+from zzz_od.backend.mcp import app as app_mod
 from zzz_od.backend.mcp.app import create_mcp_server
 from zzz_od.backend.mcp.config_app import ConfigError
 from zzz_od.backend.schemas import RunStatusResult
@@ -73,8 +74,11 @@ def _tool(mcp: object, name: str) -> Callable:
     ('tool_name', 'backend_method', 'kwargs', 'exc_type'), _PASSTHROUGH_TOOLS,
     ids=[row[0] for row in _PASSTHROUGH_TOOLS],
 )
-def test_tool_passes_backend_exception_through(tool_name, backend_method, kwargs, exc_type) -> None:
+def test_tool_passes_backend_exception_through(
+    tool_name, backend_method, kwargs, exc_type, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """backend 方法抛什么,工具层就抛同一个异常对象(不包装成 dict /「错误： …」字符串)。"""
+    monkeypatch.setattr(app_mod, 'sys', SimpleNamespace(platform='win32'))
     backend = MagicMock(name='ZzzBackendContext')
     raised = exc_type('backend 失败现场')
     getattr(backend, backend_method).side_effect = raised
