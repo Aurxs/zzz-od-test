@@ -28,10 +28,10 @@ def _make_auto_battle_context() -> AutoBattleContext:
     abc.dodge_context = MagicMock()
     abc.agent_context = MagicMock()
     abc.target_context = MagicMock()
-    # 当前生产入口先读取两个按键区域及禁用状态；本测试只验证普攻可用状态。
+    # check_battle_state 的按键禁用检测要读 init_screen_area 绑定的按钮区域,
+    # 本测试不初始化真实区域(check_btn_ban 一并 patch),只补上属性占位
     abc.area_btn_normal = MagicMock()
     abc.area_btn_ultimate = MagicMock()
-    abc.check_btn_ban = MagicMock(return_value={})
     return abc
 
 
@@ -41,6 +41,7 @@ def _patch_sub_checks(abc: AutoBattleContext):
         patch.object(abc, 'check_quick_assist'),
         patch.object(abc, 'check_switch_backup'),
         patch.object(abc, 'check_chain_attack'),
+        patch.object(abc, 'check_btn_ban', return_value={}),
     ]
 
 
