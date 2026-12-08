@@ -1,7 +1,7 @@
 """功能导览焦点缺失时不盲发输入。"""
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from zzz_od.operation.gamepad.function_guide import GamepadOpenFunction
 
@@ -21,3 +21,49 @@ def test_animation_waits_are_bounded_without_input(monkeypatch):
         assert op.select_function() != 'failed'
     assert op.select_function() == 'failed'
     ctx.controller.btn_tap.assert_not_called()
+
+
+def test_themed_guide_recognizes_split_footer():
+    import numpy as np
+
+    from zzz_od.operation.gamepad.function_guide import Rect
+
+    target = Rect(150, 405, 182, 429)
+    mock_target = MagicMock()
+    mock_target.max.rect = target
+    mock_target.__len__ = Mock(return_value=1)
+    matcher = Mock()
+    matcher.crop_and_run_ocr.side_effect = [
+        {'COMMUNITY': None, '仓库': None, '个人主页': None, '情报板': mock_target},
+        {'导览套件': None},
+        {'选择': None, '返回': None},
+    ]
+    op = GamepadOpenFunction(SimpleNamespace(run_context=Mock(), controller=Mock(), ocr=matcher), '情报板')
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    card = op._themed_card(image, '情报板')
+    assert card is not None and card[1] == target
+    matcher.crop_and_run_ocr.side_effect = [
+        {'COMMUNITY': None, '仓库': None, '个人主页': None, '情报板': mock_target},
+        {'导览套件': None},
+        {'选择': None},
+    ]
+    assert op._themed_card(image, '情报板') is None
+
+
+def test_themed_guide_rejoins_only_aligned_side_edge():
+    import numpy as np
+
+    from zzz_od.operation.gamepad import function_guide
+
+    # This is a production-sized guide crop. Mimic an occluder splitting the right outline.
+    mask = np.zeros((595, 575), np.uint8)
+    mask[120:180, 14:18] = 255
+    mask[176:180, 14:131] = 255
+    mask[123:160, 133:140] = 255
+    image = np.zeros((595, 575, 3), np.uint8)
+
+    with patch.object(function_guide, 'highlight_mask', return_value=mask):
+        assert len(function_guide.themed_intel_focus(image)) == 1
+        mask[123:160, 133:140] = 0
+        mask[98:113, 133:147] = 255  # NEW badge is not a side edge.
+        assert function_guide.themed_intel_focus(image) == []
