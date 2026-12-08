@@ -38,10 +38,10 @@ def fake_ojd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pat
             sys.exit(91)
         record({{'command': sys.argv[1:]}})
         if sys.argv[1:] == ['--version']:
-            print('0.6.0-alpha.1')
+            print(os.getenv('FAKE_VERSION', '0.7.1+build.1.41.29.sha.4b46cc9562af (1.41.29)'))
         elif sys.argv[-1] == 'status':
             print(json.dumps({{'service': {{'state': os.getenv('FAKE_STATE', 'Running'),
-                                          'version': '0.6.0-alpha.1'}}}}, indent=2))
+                                          'version': os.getenv('FAKE_SERVICE_VERSION', '0.7.1+build.1.41.29.sha.4b46cc9562af')}}}}, indent=2))
         else:
             for line in sys.stdin:
                 frame = json.loads(line)
