@@ -117,3 +117,54 @@ def test_progress_must_be_read_before_commission(
 
     assert app.check_progress() == status
     assert app.run_record.progress_complete is full
+
+
+def test_intel_tutorial_does_not_resume_battle_until_hud_returns(monkeypatch):
+    ctx = SimpleNamespace(controller=Mock(), auto_battle_context=Mock(), run_context=Mock(), ocr=Mock(),
+                          screen_loader=Mock())
+    op = intel_board.GamepadIntelBattle(ctx)
+    op._after_round_wait = Mock()
+    op.last_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    op._active = True
+    op._scope = True
+    ctx.controller.battle_input_blocked = True
+    ctx.auto_battle_context.is_normal_attack_btn_available.return_value = False
+    ctx.ocr.crop_and_run_ocr.return_value = {'01/01': []}
+    monkeypatch.setattr(intel_board, 'read_intel_result', lambda _: None)
+    op.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=True))
+    op.battle()
+    ctx.auto_battle_context.stop_auto_battle.assert_called_once()
+    assert [call[0] for call in ctx.controller.method_calls] == [
+        'end_battle_input_scope', 'resume_input', 'btn_press', 'btn_release',
+    ]
+    ctx.controller.btn_press.assert_called_once_with('east', press_time=0.2)
+    ctx.auto_battle_context.resume_auto_battle.assert_not_called()
+
+    ctx.controller.battle_input_blocked = False
+    op.round_by_find_area.return_value.is_success = False
+    op.battle()
+    ctx.controller.begin_battle_input_scope.assert_not_called()
+    ctx.auto_battle_context.resume_auto_battle.assert_not_called()
+
+    ctx.auto_battle_context.is_normal_attack_btn_available.return_value = True
+    op.battle()
+    ctx.controller.begin_battle_input_scope.assert_called_once()
+    ctx.auto_battle_context.resume_auto_battle.assert_called_once()
+
+
+def test_intel_unknown_tutorial_page_cannot_release_combat_guard(monkeypatch):
+    ctx = SimpleNamespace(controller=Mock(), auto_battle_context=Mock(), run_context=Mock(), ocr=Mock(),
+                          screen_loader=Mock())
+    op = intel_board.GamepadIntelBattle(ctx)
+    op._after_round_wait = Mock()
+    op.last_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    op._active = True
+    op._scope = True
+    ctx.controller.battle_input_blocked = True
+    ctx.ocr.crop_and_run_ocr.return_value = {'未知页码': []}
+    op.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=True))
+    monkeypatch.setattr(intel_board, 'read_intel_result', lambda _: None)
+    op.battle()
+    ctx.controller.end_battle_input_scope.assert_not_called()
+    ctx.controller.btn_press.assert_not_called()
+    ctx.auto_battle_context.resume_auto_battle.assert_not_called()
