@@ -285,8 +285,9 @@ def test_zero_prefix_price_requires_corresponding_gold_icon(gold_icon: bool) -> 
     matches.append(MatchResult(1, 230, 7, 90, 28))
     op.navigation._read_area = Mock(side_effect=lambda screen, name:
         (None, {'0×1600': matches}) if name == '区域-价格' else (None, {}))
-    op.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=gold_icon))
+    op._goods_gold = Mock(return_value=gold_icon)
     op._goods()
+    op._goods_gold.assert_called_once_with(1)
     assert items[0].store_price == (1600 if gold_icon else None)
     assert all(item.store_price is None for item in items[1:])
 
@@ -314,3 +315,34 @@ def test_resumed_store_does_not_repeat_known_refresh() -> None:
     assert op.buy() == 'leave'
     op._begin.assert_not_called()
     ctx.controller.btn_tap.assert_not_called()
+
+
+@pytest.mark.parametrize('slot', [1, 4])
+def test_dimmed_gold_uses_the_goods_price_slot(slot: int) -> None:
+    op = currency_operation()
+    op.last_screenshot = np.full((1080, 1920, 3), 17, dtype=np.uint8)
+    template = op.ctx.tm.template_loader.get_template('lost_void', 'ios_store_goods_gold_focused_dim').raw
+    height, width = template.shape[:2]
+    op.last_screenshot[40:40 + height, 1720:1720 + width] = template
+    assert op._currency_flags() == (False, False)
+    rect = op.ctx.screen_loader.get_area('迷失之地-邦布商店', f'手柄-商品金币高亮-{slot}').rect
+    op.last_screenshot[rect.y1 + 10:rect.y1 + 10 + height, rect.x1 + 90:rect.x1 + 90 + width] = template
+    assert op._currency_flags() == (True, False)
+
+
+@pytest.mark.parametrize(('prompt_x', 'selected'), [(370, True), (190, False), (None, False)])
+def test_sold_card_border_does_not_hide_unique_focused_buy(prompt_x: int | None, selected: bool) -> None:
+    op = currency_operation()
+    region = op.ctx.screen_loader.get_area('迷失之地-邦布商店', '区域-购买按钮').rect
+    button = np.zeros((region.height, region.width, 3), dtype=np.uint8)
+    button[8:70, 330:505, :] = [225, 215, 0]
+    sold = SimpleNamespace(store_buy_rect=None)
+    available = SimpleNamespace(store_buy_rect=Rect(region.x1 + 405, region.y1 + 25,
+                                                   region.x1 + 465, region.y1 + 55))
+    matches = MatchResultList()
+    if prompt_x is not None:
+        matches.append(MatchResult(1, prompt_x, 24, 20, 32))
+    op.navigation._read_area = Mock(return_value=(button, {'A': matches}))
+    op.common._focused_candidates = Mock(return_value=[sold, available])
+    assert op._store_focus([sold, available]) == ([available] if selected else [])
+    op.ctx.controller.btn_tap.assert_not_called()
