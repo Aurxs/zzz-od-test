@@ -10,7 +10,10 @@ from zzz_od.application.hollow_zero.lost_void.lost_void_challenge_config import 
 from zzz_od.operation.gamepad import lost_void_run_level as gamepad
 
 
-def test_original_app_immediately_reuses_next_region(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('initial_region', [LostVoidRegionType.ENTRY, None])
+def test_original_app_immediately_reuses_next_region(
+    monkeypatch: pytest.MonkeyPatch, initial_region: LostVoidRegionType | None,
+) -> None:
     monkeypatch.setattr(module.sys, 'platform', 'darwin')
     regions = []
     results = iter([
@@ -23,11 +26,11 @@ def test_original_app_immediately_reuses_next_region(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(gamepad, 'GamepadLostVoidRunLevel', operation)
     app = object.__new__(module.LostVoidApp)
     app.ctx = SimpleNamespace(lost_void=SimpleNamespace(had_interacted_ophelia_on_current_level=True))
-    app.next_region_type = LostVoidRegionType.ENTRY
+    app.next_region_type = initial_region
     app.round_by_op_result = lambda result: result
     app.run_level()
     app.run_level()
-    assert regions == [LostVoidRegionType.ENTRY, LostVoidRegionType.COMBAT_RESONIUM]
+    assert regions == [initial_region, LostVoidRegionType.COMBAT_RESONIUM]
     assert not app.ctx.lost_void.had_interacted_ophelia_on_current_level
 
 
@@ -253,6 +256,7 @@ def test_resume_requires_confirmed_scene_and_preserves_team(monkeypatch):
     lost = SimpleNamespace(in_normal_world=Mock(return_value=True),
                            challenge_config=SimpleNamespace(predefined_team_idx=0))
     app.ctx = SimpleNamespace(macos_resume_lost_void=True, macos_lost_void_resumed=False, lost_void=lost)
+    app.next_region_type = LostVoidRegionType.ENTRY
     app.round_fail = Mock(return_value='blocked')
     app.round_retry = Mock(return_value='wait')
     app.round_success = Mock(return_value='resume')
@@ -260,7 +264,37 @@ def test_resume_requires_confirmed_scene_and_preserves_team(monkeypatch):
     app.ctx.macos_lost_void_resumed = True
     lost.in_normal_world.return_value = False
     assert app.check_initial_screen() == 'wait'
+    assert app.next_region_type is LostVoidRegionType.ENTRY
     lost.in_normal_world.return_value = True
     assert app.check_initial_screen() == 'resume'
+    assert app.next_region_type is None
     assert lost.predefined_team_idx == 0
     app.round_success.assert_called_once_with('迷失之地-大世界')
+
+
+def test_resume_challenge_intro_requires_title_focus_and_gamepad_hint() -> None:
+    """恢复到挑战说明时用实拍图核对三处证据，启动识别本身不输入。"""
+    from pathlib import Path
+
+    from one_dragon.base.matcher.ocr.onnx_ocr_matcher import OnnxOcrMatcher, OnnxOcrParam
+    from one_dragon.base.screen.profile_screen_context import ProfileScreenContext
+    from one_dragon.utils import cv2_utils
+
+    path = Path(__file__).resolve().parents[3] / 'screens/迷失之地-大世界/ios_challenge_intro.webp'
+    image = cv2_utils.read_image(str(path))
+    loader = ProfileScreenContext()
+    loader.reload()
+    ocr = OnnxOcrMatcher(OnnxOcrParam(use_gpu=False, det_limit_side_len=1920))
+    assert ocr.init_model()
+    ctx = SimpleNamespace(ocr=ocr, screen_loader=loader, controller=Mock(),
+                          lost_void=SimpleNamespace(in_normal_world=lambda frame: False))
+    try:
+        assert gamepad.is_lost_void_resume_scene(ctx, image)
+        for area in ('手柄-挑战说明', '手柄-挑战确认', '手柄-挑战选择提示'):
+            rect = loader.get_area('迷失之地-大世界', area).rect
+            masked = image.copy()
+            masked[rect.y1:rect.y2, rect.x1:rect.x2] = 0
+            assert not gamepad.is_lost_void_resume_scene(ctx, masked)
+        ctx.controller.btn_tap.assert_not_called()
+    finally:
+        ocr.cleanup()

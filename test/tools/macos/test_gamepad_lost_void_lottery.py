@@ -41,7 +41,8 @@ def test_count_numerator_controls_start_or_return(text: str, button: str | None)
         assert not result.is_success
     if button == 'east':
         operation.ctx.lost_void.in_normal_world.return_value = True
-        assert operation.use_remaining().is_success
+        returned = operation.use_remaining()
+        assert returned.is_success and returned.data == '进入时已用完'
         operation.ctx.controller.btn_tap.assert_called_once_with('east')
 
 
@@ -82,3 +83,6 @@ def test_three_chances_require_each_actual_decrement_and_new_frame(monkeypatch: 
         assert operation._pending_remaining is None
         assert not operation.use_remaining().is_success
     assert [c.args[0] for c in operation.ctx.controller.btn_tap.call_args_list] == ['south', 'south', 'south', 'east']
+    operation.ctx.lost_void.in_normal_world.return_value = True
+    returned = operation.use_remaining()
+    assert returned.is_success and returned.data is None

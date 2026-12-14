@@ -49,6 +49,28 @@ def test_priority_target_changes_focus_instead_of_accepting_default() -> None:
     assert not operation._confirmed
 
 
+@pytest.mark.parametrize(('case', 'indices'), [
+    ('gap', [0]), ('lost_side', []), ('other_layout', []), ('two_frames', [0, 1]),
+])
+def test_two_gear_focus_with_open_top_requires_card_edges(case: str, indices: list[int]) -> None:
+    """武备焦点顶边断开仍须看到两侧长边与底边；两个焦点继续交由唯一性保护。"""
+    operation, _ = make_operation()
+    path = Path(__file__).resolve().parents[3] / 'screens/迷失之地-通用选择/ios_two_gears.webp'
+    image = cv2_utils.read_image(str(path))
+    image[247:327, 742:782] = 0
+    if case == 'lost_side':
+        image[350:760, 600:615] = 0
+    if case == 'two_frames':
+        image[250:840, 990:1325] = image[250:840, 600:935].copy()
+    operation.last_screenshot = image
+    operation._gear_layout = case != 'other_layout'
+    cards = [
+        LostVoidArtifactPos(LostVoidArtifact('绝境', '战斗维生包', 'S'), Rect(660, 430, 870, 470)),
+        LostVoidArtifactPos(LostVoidArtifact('绝境', '浩劫令牌', 'S'), Rect(1050, 430, 1260, 470)),
+    ]
+    assert operation._focused_candidates(cards) == [cards[i] for i in indices]
+
+
 def test_confirm_once_and_require_world_before_success() -> None:
     operation,_=make_operation()
     assert not operation.choose().is_success

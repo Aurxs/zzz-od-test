@@ -261,6 +261,72 @@ def test_completed_shop_marker_is_ignored_only_after_success(
     assert operation.had_been_list == (['路径迭换', '邦布商店'] if success else ['路径迭换'])
 
 
+@pytest.mark.parametrize('region', ['偶遇事件', None, '入口'])
+def test_only_a_second_confirmed_empty_event_machine_changes_npc_target(
+    monkeypatch: pytest.MonkeyPatch, region: str | None,
+) -> None:
+    from zzz_od.application.hollow_zero.lost_void.lost_void_challenge_config import (
+        LostVoidRegionType,
+    )
+    from zzz_od.operation.gamepad import lost_void_lottery
+
+    operation = recovery_operation()
+    operation.region_type = LostVoidRegionType.from_value(region) if region else None
+    operation.ctx.lost_void = SimpleNamespace(in_normal_world=Mock(return_value=False))
+    operation.last_screenshot = np.full((1080, 1920, 3), 60, dtype=np.uint8)
+    operation.interact_target = None
+    operation.had_been_list = []
+    operation.try_talk = Mock(return_value=None)
+    operation.check_and_update_current_screen = Mock(return_value='迷失之地-抽奖机')
+    operation._completed_event_lottery = False
+    operation._seek_other_supply_event = False
+    component = Mock()
+    component.execute.return_value = SimpleNamespace(success=True, data='进入时已用完')
+    monkeypatch.setattr(lost_void_lottery, 'GamepadLostVoidLottery', lambda ctx: component)
+    operation.handle_interact()
+    assert not operation._seek_other_supply_event
+    component.execute.return_value.data = None
+    operation.handle_interact()
+    assert not operation._seek_other_supply_event
+    component.execute.return_value.data = '进入时已用完'
+    operation.handle_interact()
+    assert operation._seek_other_supply_event == (region != '入口')
+    assert '感叹号' not in operation.had_been_list
+
+
+def test_empty_machine_cannot_take_focus_from_other_visible_event() -> None:
+    from one_dragon.yolo.detect_utils import (
+        DetectClass,
+        DetectFrameResult,
+        DetectObjectResult,
+    )
+    from zzz_od.application.hollow_zero.lost_void.context.lost_void_detector import (
+        LostVoidDetector,
+    )
+    from zzz_od.operation.gamepad.lost_void_turn import GamepadLostVoidMoveByDet
+
+    op = object.__new__(GamepadLostVoidMoveByDet)
+    op.seek_other_interact = True
+    op._other_marker_selected = False
+    op.target_type = LostVoidDetector.CLASS_INTERACT
+    op.ctx = SimpleNamespace(controller=SimpleNamespace(standard_width=1920),
+                             lost_void=SimpleNamespace(detector=object.__new__(LostVoidDetector)))
+    icon = DetectClass(0, op.target_type)
+    def frame(positions):
+        return DetectFrameResult(None, [DetectObjectResult([x - w, 300, x + w, 300 + 2 * w], 0.9, icon)
+                                       for x, w in positions])
+    op.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=True))
+    one_group = frame([(992, 45), (1003, 45)])
+    assert op.get_move_target(one_group) is None
+    scene = frame([(992, 45), (1003, 45), (1608, 27)])
+    assert op.get_move_target(scene).entire_rect.center.x == 1608
+    assert not op.check_interact_stop(None, scene)
+    reached = frame([(510, 45), (963, 45)])
+    assert op.check_interact_stop(None, reached)
+    op.round_by_find_area.return_value.is_success = False
+    assert not op.check_interact_stop(None, reached)
+
+
 def test_entry_repeated_gear_uses_original_three_repeat_escape(monkeypatch: pytest.MonkeyPatch) -> None:
     from zzz_od.application.hollow_zero.lost_void.context.lost_void_detector import LostVoidDetector
     from zzz_od.operation.gamepad import lost_void_common, lost_void_gear
