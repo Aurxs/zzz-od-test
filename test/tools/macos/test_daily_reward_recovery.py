@@ -71,3 +71,22 @@ def test_weekly_tight_progress_requires_two_reads() -> None:
     ocr.run_ocr_single_line.side_effect = ['2/4', '2/2', '214']
     assert not operation._confirmed_unfinished_progress(cell, ['214'], progress)
     operation.ctx.controller.btn_tap.assert_not_called()
+
+
+def test_known_later_region_page_backtracks_once_per_focus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """已观察到的后续城区页只左移一次；其他未知页不猜方向。"""
+    operation = GamepadTransport(SimpleNamespace(controller=Mock(), run_context=Mock()), '澄辉坪', '阿朔')
+    frame = Rect(1280, 580, 1910, 850)
+    names = {'六分街': [Rect(500, 300, 620, 330)], '芭莱大厦前': [Rect(1720, 580, 1850, 610)],
+             '野火镇': [Rect(1730, 810, 1870, 840)]}
+    monkeypatch.setattr(operation, '_focus', lambda point: None if point else (frame, {}))
+    monkeypatch.setattr(operation, '_text_rects', lambda _, name: names.get(name, []))
+    monkeypatch.setattr(operation, '_teleport_dialog', lambda: False)
+    monkeypatch.setattr(operation, '_after_round_wait', Mock())
+    assert not operation.choose_area().is_success
+    assert not operation.choose_area().is_success
+    frame = Rect(640, 580, 1270, 850)
+    assert not operation.choose_area().is_success
+    names.pop('野火镇')
+    assert operation.choose_area().is_fail
+    assert operation.ctx.controller.btn_tap.call_args_list == [call('dpad_left'), call('dpad_left')]
