@@ -8,8 +8,12 @@ import pytest
 
 from one_dragon.base.geometry.rectangle import Rect
 from one_dragon.base.matcher.template_matcher import TemplateMatcher
+from one_dragon.base.screen.profile_screen_context import ProfileScreenContext
 from one_dragon.base.screen.template_loader import TemplateLoader
-from zzz_od.auto_battle.auto_battle_context import AutoBattleContext
+from zzz_od.auto_battle.auto_battle_context import (
+    CHAIN_BAR_MIN_LENGTH,
+    AutoBattleContext,
+)
 from zzz_od.controller.macos_battle_input_guard import MacBattleHudGuard
 from zzz_od.game_data.agent import AgentEnum
 
@@ -74,3 +78,56 @@ def test_chain_recognizes_distributed_portraits(entry: AgentEnum, variant: str, 
     image = loader.get_template('battle', f'avatar_chain_{variant}').raw
     height, width = image.shape[:2]
     assert battle._match_chain_agent_in(image, [(entry.value, last_id)], Rect(0, 0, width, height)) is entry.value
+
+
+@pytest.fixture(scope='module')
+def hud() -> AutoBattleContext:
+    """只加载 Mac 画面与原模板，不创建手柄或游戏进程。"""
+    screens = ProfileScreenContext(defer_missing_screens=True)
+    screens.reload()
+    screens.apply_profile_patches()
+    loader = TemplateLoader()
+    battle = AutoBattleContext(SimpleNamespace(screen_loader=screens, template_loader=loader, tm=TemplateMatcher(loader)))
+    battle.init_screen_area()
+    return battle
+
+
+def test_chain_bar_requires_contiguous_red_above_black(hud: AutoBattleContext) -> None:
+    """合成临界长度、缺黑底和断开的条，判据不能只数红色像素。"""
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    r = hud.area_chain_bar.rect
+    assert CHAIN_BAR_MIN_LENGTH == 200
+    for size in (0, 199, 200, r.width):
+        screen[r.y1, r.x1:r.x1 + size] = (255, 0, 0)
+        assert hud._check_chain_bar(screen) == size
+    screen[r.y1 + 4:r.y1 + 7, r.x1:r.x2] = (255, 0, 0)
+    assert hud._check_chain_bar(screen) == 0
+    screen[r.y1 + 4:r.y1 + 7, r.x1:r.x2] = 0
+    screen[r.y1, r.x1 + r.width // 2] = 0
+    assert hud._check_chain_bar(screen) == r.width // 2 < CHAIN_BAR_MIN_LENGTH
+
+
+@pytest.mark.parametrize('entry,variant', [
+    (AgentEnum.YESHUNGUANG, 'yeshunguang'),
+    (AgentEnum.SUNNA, 'sunna_delusions_in_business'),
+    (AgentEnum.ARIA, 'aria_cuteness_loading'),
+    (AgentEnum.JANE_DOE, 'jane_doe_nocturne_of_light'),
+    (AgentEnum.PHOENIX, 'phoenix_the_illness_called_life'),
+])
+def test_real_template_positions_in_synthetic_hud(hud: AutoBattleContext, entry: AgentEnum, variant: str) -> None:
+    """用发行模板合成裁图，分别检查快速支援固定落位和连携两侧非固定落位。"""
+    agent = entry.value
+    candidates = [(agent, None)]
+    r = hud.area_btn_switch.rect
+    assert (r.x1, r.y1, r.x2, r.y2) == (1731, 920, 1827, 1016)
+    image = np.zeros((r.height, r.width, 3), dtype=np.uint8)
+    assert hud._match_quick_assist_agent_in(image, candidates, r) is None
+    quick = hud.ctx.template_loader.get_template('battle', f'avatar_quick_{variant}').raw
+    image[10:10 + quick.shape[0], 10:10 + quick.shape[1]] = quick
+    assert hud._match_quick_assist_agent_in(image, candidates, r) is agent
+
+    chain = hud.ctx.template_loader.get_template('battle', f'avatar_chain_{variant}').raw
+    for area, x in ((hud.area_chain_1, 3), (hud.area_chain_2, 14)):
+        image = np.zeros((area.rect.height, area.rect.width, 3), dtype=np.uint8)
+        image[6:6 + chain.shape[0], x:x + chain.shape[1]] = chain
+        assert hud._match_chain_agent_in(image, candidates, area.rect) is agent
