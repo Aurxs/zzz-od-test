@@ -68,3 +68,19 @@ def test_account_change_stops_before_any_further_update() -> None:
     assert op.scan().is_fail
     ctx.team_config.update.assert_not_called()
     ctx.controller.btn_tap.assert_not_called()
+
+
+def test_close_teams_sends_one_back_per_recognized_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = context()
+    op = scan.GamepadClosePredefinedTeams(ctx)
+    op._after_round_wait = Mock()
+    op.round_by_find_area = Mock(side_effect=lambda image, *args: SimpleNamespace(is_success=image == 'world'))
+    monkeypatch.setattr(scan, 'is_team_management', lambda ctx, image: image == 'management')
+    monkeypatch.setattr(scan.GamepadOpenFunction, 'is_guide_visible', lambda self, image: image == 'guide')
+    for ts, screen, taps in [(1, 'management', 1), (1, 'guide', 1), (2, 'management', 1),
+                             (3, 'guide', 2), (4, 'guide', 2), (5, 'world', 2)]:
+        op.last_screenshot_time = ts
+        op.last_screenshot = screen
+        assert op.back().is_success == (screen == 'world')
+        assert ctx.controller.btn_tap.call_count == taps
+        ctx.controller.btn_tap.assert_called_with('east')
