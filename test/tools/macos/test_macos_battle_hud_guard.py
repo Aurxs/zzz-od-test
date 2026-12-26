@@ -45,13 +45,18 @@ def test_matcher_clears_trace_offset_after_match_or_error(method_name: str, rais
     matcher = Mock(side_effect=RuntimeError('failed') if raises else None)
     if not raises:
         matcher.return_value = SimpleNamespace(max=agent)
-    battle.ctx = SimpleNamespace(template_loader=TemplateLoader(), tm=SimpleNamespace(match_template=matcher), debug_trace_bus=bus)
+    tm = SimpleNamespace(match_template_blackout=matcher) if method_name == '_match_quick_assist_agent_in' else (
+        SimpleNamespace(match_template=matcher)
+    )
+    battle.ctx = SimpleNamespace(template_loader=TemplateLoader(), tm=tm, debug_trace_bus=bus)
     method = getattr(battle, method_name)
     if raises:
         with pytest.raises(RuntimeError):
             method(np.zeros((40, 40, 3), dtype=np.uint8), [(agent, agent.agent_id)], Rect(20, 30, 60, 70))
     else:
         assert method(np.zeros((40, 40, 3), dtype=np.uint8), [(agent, agent.agent_id)], Rect(20, 30, 60, 70)) is agent
+    if method_name == '_match_quick_assist_agent_in':
+        assert matcher.call_args.args[3] == (10, 10)
     bus.set_crop_offset.assert_called_once_with(20, 30)
     bus.reset_crop_offset.assert_called_once_with()
 

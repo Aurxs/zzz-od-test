@@ -3,7 +3,9 @@ from unittest.mock import Mock
 import numpy as np
 
 from one_dragon.base.geometry.rectangle import Rect
-from zzz_od.auto_battle.agent_state.agent_state_checker import check_length_by_foreground_gray
+from zzz_od.auto_battle.agent_state.agent_state_checker import (
+    check_length_by_foreground_gray,
+)
 from zzz_od.game_data.agent import AgentStateCheckWay, AgentStateDef
 
 
