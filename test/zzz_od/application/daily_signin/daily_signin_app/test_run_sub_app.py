@@ -37,7 +37,7 @@ def test_platform_dispatch_preserves_one_selected_sign(
     assert result.is_success
     if platform == 'darwin':
         assert result.status == '今日已领取'
-        gamepad.assert_called_once_with(app.ctx, 'trigrams_collection')
+        gamepad.assert_called_once_with(app.ctx, 'trigrams_collection', resume_from_reward=False)
         gamepad.return_value.execute.assert_called_once_with()
         app.ctx.run_context.get_application.assert_not_called()
     else:

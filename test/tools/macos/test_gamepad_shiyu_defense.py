@@ -16,6 +16,7 @@ from one_dragon.base.screen.profile_screen_context import ProfileScreenContext
 from one_dragon.base.screen.template_loader import TemplateLoader
 from one_dragon.utils import cv2_utils
 from zzz_od.application.shiyu_defense.shiyu_defense_app import ShiyuDefenseApp
+from zzz_od.auto_battle.auto_battle_agent_context import AutoBattleAgentContext
 from zzz_od.operation.gamepad import shiyu_defense_battle, shiyu_rewards
 from zzz_od.operation.gamepad.shiyu_defense import (
     GAMEPAD_SCREEN,
@@ -138,6 +139,29 @@ def test_original_app_dispatches_both_battle_teams_before_recording(
     assert app.mac_battle().is_success
     assert played == [(6, 12), (12, None)]
     app.run_record.add_node_finished.assert_not_called()
+
+
+def test_layer_team_uses_three_battle_avatar_slots() -> None:
+    """用层间实拍走生产头像匹配，三个成员都匹配才允许继续。"""
+    loader = ProfileScreenContext(defer_missing_screens=True)
+    loader.reload()
+    loader.apply_profile_patches()
+    templates = TemplateLoader()
+    team = SimpleNamespace(agent_id_list=['hoshimi_miyabi', 'nangongyu', 'yuzuha'])
+    ctx = SimpleNamespace(
+        screen_loader=loader, template_loader=templates, tm=TemplateMatcher(templates),
+        team_config=SimpleNamespace(get_team_by_idx=Mock(return_value=team)),
+    )
+    matcher = AutoBattleAgentContext(ctx)
+    matcher.init_screen_area()
+    ctx.auto_battle_context = SimpleNamespace(agent_context=matcher)
+    op = object.__new__(shiyu_defense_battle.GamepadShiyuBattle)
+    op.ctx = ctx
+    frame = Path(__file__).resolve().parents[3] / 'screens' / '式舆防卫战' / 'ios_layer_portal_ready.webp'
+    image = cv2_utils.read_image(str(frame))
+    assert op._team_matches(image, 2)
+    team.agent_id_list[-1] = 'anby'
+    assert not op._team_matches(image, 2)
 
 
 def test_explicit_layer_resume_keeps_the_first_half_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
