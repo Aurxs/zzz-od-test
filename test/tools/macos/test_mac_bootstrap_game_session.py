@@ -783,3 +783,29 @@ def test_star_journey_login_event_only_returns_with_full_evidence(
         show(session, 'world-gamepad', {'大世界-手柄提示': 'LT'})
         assert session.operation.prepare_session().is_success
     session.pointer.click.assert_not_called()
+
+
+def test_hot_team_management_requires_fresh_guide_and_world(
+    session: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """两个页面各返回一次，旧帧和未识别的中间页都不补按。"""
+    from zzz_od.operation.gamepad import predefined_team_scan as scan
+
+    monkeypatch.setattr(scan, 'is_team_management', lambda ctx, image: session.state == 'management')
+    monkeypatch.setattr(scan.GamepadOpenFunction, 'is_guide_visible', lambda self, image: session.state == 'guide')
+    show(session, 'management', {})
+    assert not session.operation.prepare_session().is_success
+    session.controller.btn_tap.assert_called_once_with('east')
+    session.state = 'guide'
+    assert not session.operation.prepare_session().is_success
+    for state in ('management', 'unknown'):
+        show(session, state, {})
+        assert not session.operation.prepare_session().is_success
+    session.controller.btn_tap.assert_called_once_with('east')
+    for _ in range(2):
+        show(session, 'guide', {})
+        assert not session.operation.prepare_session().is_success
+    show(session, 'world-gamepad', {'大世界-手柄提示': 'LT'})
+    assert session.operation.prepare_session().is_success
+    assert session.controller.btn_tap.call_args_list == [call('east'), call('east')]
+    session.pointer.click.assert_not_called()

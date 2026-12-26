@@ -113,3 +113,19 @@ def test_seventh_team_uses_located_slot(operation: GamepadChoosePredefinedTeam) 
     assert operation.choose().is_success
     assert operation._verified_members == ['hoshimi_miyabi', 'nangongyu', 'yuzuha']
     operation.ctx.controller.btn_tap.assert_called_once_with('start')
+
+
+def test_management_requires_edit_footer_and_excludes_team_selection(
+    operation: GamepadChoosePredefinedTeam, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """实拍首尾管理页可返回，出战选择页与底栏证据残缺时不操作。"""
+    from zzz_od.operation.gamepad.predefined_team_scan import is_team_management
+
+    ctx = operation.ctx
+    assert not is_team_management(ctx, operation.last_screenshot)
+    for name in ('first', 'last'):
+        image = cv2_utils.read_image(str(SCREENS / f'ios_management_{name}.webp'))
+        assert is_team_management(ctx, image)
+    monkeypatch.setattr(ctx.ocr, 'crop_and_run_ocr', Mock(return_value={'选择': [], 'B': [], '返回': []}))
+    assert not is_team_management(ctx, image)
+    ctx.controller.btn_tap.assert_not_called()

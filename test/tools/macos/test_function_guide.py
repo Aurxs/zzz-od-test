@@ -67,3 +67,37 @@ def test_themed_guide_rejoins_only_aligned_side_edge():
         mask[123:160, 133:140] = 0
         mask[98:113, 133:147] = 255  # NEW badge is not a side edge.
         assert function_guide.themed_intel_focus(image) == []
+
+
+def test_themed_team_scans_only_with_focus_and_confirms_target_once(monkeypatch):
+    from one_dragon.base.geometry.rectangle import Rect
+    from zzz_od.operation.gamepad import function_guide
+
+    ctx = SimpleNamespace(run_context=Mock(), controller=Mock())
+    op = GamepadOpenFunction(ctx, '预备编队', scroll_to_missing=True)
+    op._after_round_wait = Mock()
+    op._save_evidence = Mock()
+    op.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=False))
+    words = {'GENERAL': None}
+    frames = []
+    op._themed_grid = Mock(return_value=(Mock(), words))
+    monkeypatch.setattr(function_guide, 'themed_intel_focus', lambda image: frames)
+    op.select_function()
+    ctx.controller.btn_tap.assert_not_called()
+    frames.append(Rect(50, 100, 175, 175))
+    op.select_function()
+    frames[0] = Rect(51, 101, 174, 174)
+    op.select_function()
+    ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    target = MagicMock()
+    target.__len__.return_value = 1
+    target.max.rect = Rect(65, 181, 155, 204)
+    words['预备编队'] = target
+    frames.append(Rect(210, 100, 335, 175))
+    op.select_function()
+    ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    frames.pop()
+    op.select_function()
+    op.select_function()
+    assert ctx.controller.btn_tap.call_count == 2
+    ctx.controller.btn_tap.assert_called_with('south')
