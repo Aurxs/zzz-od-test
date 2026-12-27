@@ -131,3 +131,23 @@ def test_real_template_positions_in_synthetic_hud(hud: AutoBattleContext, entry:
         image = np.zeros((area.rect.height, area.rect.width, 3), dtype=np.uint8)
         image[6:6 + chain.shape[0], x:x + chain.shape[1]] = chain
         assert hud._match_chain_agent_in(image, candidates, area.rect) is agent
+
+
+def test_switch_cooldown_uses_center_and_clears(hud: AutoBattleContext) -> None:
+    """外圈全亮时仍按中心 44×44 的亮点占比写入、清除冷却。"""
+    from zzz_od.auto_battle.auto_battle_state import BattleStateEnum
+
+    screen = np.full((1080, 1920, 3), 255, dtype=np.uint8)
+    r = hud.area_btn_switch.rect
+    icon = screen[r.y1 + 26:r.y1 + 70, r.x1 + 26:r.x1 + 70]
+    icon[:] = 99
+    icon[:13] = 100
+    icon[13, :8] = 100
+    state = hud.state_record_service.get_state_recorder(BattleStateEnum.STATUS_SWITCH_COOLDOWN.value)
+    assert state.last_record_time == -1
+    hud._check_switch_cooldown(screen, 100.)
+    assert state.last_record_time == 100.
+    assert state.last_value == 0
+    icon[13, 8] = 100
+    hud._check_switch_cooldown(screen, 101.)
+    assert (state.last_record_time, state.last_value) == (0, None)
