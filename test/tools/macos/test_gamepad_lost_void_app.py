@@ -264,3 +264,20 @@ def test_resume_requires_confirmed_scene_and_preserves_team(monkeypatch):
     assert app.check_initial_screen() == 'resume'
     assert lost.predefined_team_idx == 0
     app.round_success.assert_called_once_with('迷失之地-大世界')
+
+
+def test_task_force_unique_priority_and_skip_purge_buff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一头像的双模板不重复计权，特遣调查跳过战线周期增益。"""
+    monkeypatch.setattr(module.sys, 'platform', 'darwin')
+    app = object.__new__(module.LostVoidApp)
+    app.config = SimpleNamespace(mission_name='特遣调查')
+    app.ctx = Mock()
+    app.last_screenshot = Mock()
+    app.round_success = Mock(return_value='ok')
+    matches = [SimpleNamespace(left_top=SimpleNamespace(x=x), data=SimpleNamespace(agent_id=name, agent_name=name))
+               for x, name in [(1555, '丙'), (1011, '甲'), (1012, '甲'), (1285, '乙')]]
+    monkeypatch.setattr(module, 'match_team_agent_template', Mock(return_value=matches))
+    assert app.check_for_mission() == 'ok'
+    assert [agent.agent_id for agent in app.priority_agent_list] == ['甲', '乙', '丙']
+    assert app.choose_buff() == 'ok'
+    app.ctx.controller.btn_tap.assert_not_called()

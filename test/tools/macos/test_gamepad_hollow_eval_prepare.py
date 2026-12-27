@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
+import pytest
+
 from zzz_od.operation.gamepad.hollow_eval_speed import (
     GamepadHollowEvalDeploy,
     GamepadHollowEvalPrepare,
@@ -62,3 +64,48 @@ def test_resume_only_accepts_the_fixed_ongoing_mission_and_confirmation_focus() 
     op.ctx.controller.btn_tap.assert_not_called()
     assert not op.deploy().is_success
     op.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_missing_download_does_not_confirm_or_resume() -> None:
+    """资源缺失时两个入口都要停止，不误确认。"""
+    op = GamepadHollowEvalPrepare(SimpleNamespace(controller=Mock()))
+    op._after_round_wait = Mock()
+    op.last_screenshot = Mock()
+    op.ctx.ocr = Mock()
+    op.ctx.ocr.run_ocr.return_value = {}
+    words = dict.fromkeys(['资源下载', '缺少相关资源，', '下载对应资源后才能继续。', '是否下载？', '取消', '确定'])
+    op.navigation._read_area = Mock(return_value=(None, words))
+    for node in (op.reach, op.prepare):
+        result = node()
+        assert result.is_fail and '缺少游戏资源' in result.status
+    op.ctx.controller.btn_tap.assert_not_called()
+    del words['资源下载']
+    assert not op._resource_prompt()
+
+
+def test_download_requires_unique_cancel_focus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """确定高亮只能移焦，双焦点不得确认，取消高亮仅提交一次。"""
+    from zzz_od.operation.gamepad import hollow_eval_speed as speed
+
+    ctx = SimpleNamespace(controller=Mock(), ocr=Mock())
+    ctx.ocr.run_ocr.return_value = {'A选择': []}
+    op = GamepadHollowEvalPrepare(ctx)
+    op._after_round_wait = Mock()
+    op.last_screenshot = Mock()
+    words = {}
+    for name in ('取消', '确定'):
+        matches = Mock()
+        matches.__len__ = Mock(return_value=1)
+        matches.max.rect = name
+        words[name] = matches
+    op.navigation._read_area = Mock(return_value=(None, words))
+    highlighted = {'确定'}
+    monkeypatch.setattr(speed, 'has_filled_highlight', lambda image, rect, color: rect in highlighted)
+    op._missing_resources()
+    highlighted.add('取消')
+    op._missing_resources()
+    ctx.controller.btn_tap.assert_called_once_with('dpad_left')
+    highlighted.remove('确定')
+    op._missing_resources()
+    op._missing_resources()
+    assert ctx.controller.btn_tap.call_args_list == [call('dpad_left'), call('south')]
