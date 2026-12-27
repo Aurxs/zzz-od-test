@@ -48,3 +48,32 @@ def test_enable_requires_rs_and_fresh_on(monkeypatch: pytest.MonkeyPatch, mode: 
         ctx.controller.btn_tap.assert_called_once()
     else:
         ctx.controller.btn_tap.assert_not_called()
+
+
+def test_burnout_actual_team_cost_and_short_balance_bar() -> None:
+    from pathlib import Path
+
+    from one_dragon.base.matcher.ocr.onnx_ocr_matcher import (
+        OnnxOcrMatcher,
+        OnnxOcrParam,
+    )
+    from one_dragon.base.screen.profile_screen_context import ProfileScreenContext
+    from one_dragon.utils import cv2_utils
+    from zzz_od.operation.gamepad.charge_balance import GamepadReadChargeBalances
+    from zzz_od.operation.gamepad.simulation_preset import read_preset_charge
+
+    ocr = OnnxOcrMatcher(OnnxOcrParam(use_gpu=False, det_limit_side_len=1920))
+    assert ocr.init_model()
+    folder = Path(__file__).resolve().parents[3] / 'screens' / '专业挑战室'
+    screens = ProfileScreenContext()
+    screens.reload()
+    ctx = SimpleNamespace(controller=Mock(), run_context=Mock(), ocr=ocr, screen_loader=screens)
+    try:
+        before = cv2_utils.read_image(str(folder / 'ios_expert_ready_80.webp'))
+        assert read_preset_charge(ctx, before) == (102, 80)
+        op = GamepadReadChargeBalances(ctx)
+        op._daily_visible = Mock(return_value=True)
+        op.last_screenshot = cv2_utils.read_image(str(folder / 'ios_expert_after_80.webp'))
+        assert op._read_handbook() == (22, 82, 5)
+    finally:
+        ocr.cleanup()

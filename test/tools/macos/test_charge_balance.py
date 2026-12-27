@@ -44,3 +44,21 @@ def test_read_film_requires_complete_balanced_storage_bar() -> None:
     fields['仓库-菲林'] = '0005463'
     assert op._read_storage() is None
     op.ctx.controller.btn_tap.assert_not_called()
+
+
+def test_short_handbook_bar_requires_complete_second_read_and_matching_layout() -> None:
+    op = operation()
+    fields = {'手册-当前电量': '022/2', '手册-储蓄电量': '82', '手册-以太电池': '5'}
+    op._text = fields.get
+    op._daily_visible = Mock(return_value=True)
+    for value in ('022/2', '22/240', '022/250', '022/2400', ''):
+        fields['手册-短余额当前电量'] = value
+        assert op._read_handbook() is None
+    fields['手册-短余额当前电量'] = '022/240'
+    assert op._read_handbook() == (22, 82, 5)
+    fields['手册-储蓄电量'] = '182'
+    assert op._read_handbook() is None
+    fields['手册-储蓄电量'] = '82'
+    fields['手册-以太电池'] = '15'
+    assert op._read_handbook() is None
+    op.ctx.controller.btn_tap.assert_not_called()

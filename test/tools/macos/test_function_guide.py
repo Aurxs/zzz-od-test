@@ -42,6 +42,13 @@ def test_themed_guide_recognizes_split_footer():
     image = np.zeros((1080, 1920, 3), np.uint8)
     card = op._themed_card(image, '情报板')
     assert card is not None and card[1] == target
+    for hints in (('A 选择 B 返回',), ('A 选择', 'B返回'), ('A选择', '返回'), ('选择', 'B返回')):
+        matcher.crop_and_run_ocr.side_effect = [
+            {'COMMUNITY': None, '仓库': None, '个人主页': None, '情报板': mock_target},
+            {'导览套件': None},
+            dict.fromkeys(hints),
+        ]
+        assert op._themed_card(image, '情报板')[1] == target
     matcher.crop_and_run_ocr.side_effect = [
         {'COMMUNITY': None, '仓库': None, '个人主页': None, '情报板': mock_target},
         {'导览套件': None},
