@@ -376,7 +376,8 @@ def test_fake_neighbor_waits_for_fresh_real_edge() -> None:
 
 
 @pytest.mark.parametrize('moved', [True, False])
-def test_event_only_crisis_requires_displacement(monkeypatch: pytest.MonkeyPatch, moved: bool) -> None:
+@pytest.mark.parametrize('deadline', [10, 68])
+def test_event_only_crisis_requires_displacement(monkeypatch: pytest.MonkeyPatch, moved: bool, deadline: int) -> None:
     board = _board((440, 590, 740, 890), 0)
     board.nodes[1].entry = HollowZeroEntry('0040-危机')
     after = _board((150, 330, 510, 690), 1) if moved else board
@@ -384,7 +385,7 @@ def test_event_only_crisis_requires_displacement(monkeypatch: pytest.MonkeyPatch
     explore = hollow_eval_board.GamepadHollowEvalExplore(context)
     explore._after_round_wait = Mock()
     explore.save_screenshot = Mock()
-    explore._combat_wait_until = 10
+    explore._combat_wait_until = deadline
     explore.last_screenshot_time = 100
     explore.event.identify_entry = Mock(return_value=None)
     explore.event.try_respond = Mock(return_value=None)
@@ -397,7 +398,7 @@ def test_event_only_crisis_requires_displacement(monkeypatch: pytest.MonkeyPatch
     explore.step.active_board = Mock(return_value=after)
     monkeypatch.setattr(hollow_eval_board, 'is_native_battle', Mock(return_value=False))
     monkeypatch.setattr(hollow_eval_board.time, 'monotonic', Mock(return_value=50))
-    assert explore.explore().is_fail is not moved
+    assert explore.explore().is_fail is (not moved and deadline <= 50)
     assert explore.completed == int(moved)
     context.controller.btn_tap.assert_not_called()
 
@@ -436,3 +437,83 @@ def test_portal_requires_changed_stable_layout_on_same_floor() -> None:
     op.floor = 2
     op.moved_node.entry.entry_name = '危机'
     assert not op._same_floor_portal(cells)
+
+
+def test_withered_rest_area_requires_pressure_reset_and_stable_layout() -> None:
+    step = GamepadHollowEvalStep(SimpleNamespace(controller=Mock()), reuse_run=True)
+    step.use_challenge_route = True
+    step.floor = step._before_floor = 1
+    step._before_reward = (90, 1436)
+    step._reward_hud = Mock(side_effect=[(90, 1436), (0, 1436), (0, 1436)])
+    layout = {(0, -1): '休息区', (2, 0): '休息区', (2, -1): '休息区', (1, 0): '危机'}
+    assert not step._entered_rest_area(layout)
+    assert not step._entered_rest_area(layout)
+    assert step._entered_rest_area(layout)
+    step.reset_move()
+    assert not step._entered_rest_area(layout)
+
+
+def test_withered_keeps_guardian_target_but_does_not_reverse_in_corridor() -> None:
+    board = _board((440, 590, 740, 890), 1)
+    goal = board.nodes[3]
+    goal.entry = HollowZeroEntry('0040-守门人')
+    goal.path_first_node = board.nodes[0]
+    context = SimpleNamespace(
+        get_next_to_move=Mock(return_value=goal), _get_avoid=Mock(return_value=[]),
+        level_info=SimpleNamespace(phase=1),
+    )
+    op = GamepadHollowEvalStep(SimpleNamespace(controller=Mock(), withered_domain=context), reuse_run=True)
+    op.use_challenge_route = True
+    op._after_round_wait = Mock()
+    op.active_board = Mock(return_value=board)
+    op.save_screenshot = Mock()
+    op.last_screenshot_time = 10
+    op.move()
+    op.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+    assert op.moved_node is board.nodes[2]
+
+
+@pytest.mark.parametrize('revealed', ['空白未通行', '插件获取'])
+def test_breaking_wall_does_not_count_as_a_move(monkeypatch: pytest.MonkeyPatch, revealed: str) -> None:
+    board = _board((440, 590, 740, 890), 0)
+    board.nodes[1].entry = HollowZeroEntry('0023-残破的障碍物', can_visited_times=5)
+    ctx = SimpleNamespace(controller=Mock(), withered_domain=Mock())
+    step = GamepadHollowEvalStep(ctx, reuse_run=True)
+    step.use_challenge_route = True
+    step._after_round_wait = Mock()
+    step.direction = (1, 0)
+    step.floor = step._before_floor = 2
+    step.moved_node = board.nodes[1]
+    step.before_board = board
+    step.before = {(1, 0): '残破的障碍物', (1, 2): '侵蚀', (2, 3): '传送点', (3, 1): '危机'}
+    step.active_board = Mock(return_value=board)
+    step.last_screenshot_time = 12
+    step._wall_inputs = 1
+    cells = dict(step.before)
+    monkeypatch.setattr(hollow_eval_board, '_board_cells', lambda _board: cells)
+    assert '等待相邻' in step.move().status
+    ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+    step.last_screenshot_time += 2
+    cells[1, 0] = revealed
+    assert '重新寻路' in step.move().status
+    ctx.withered_domain.update_context_after_move.assert_not_called()
+    assert step.direction is None
+
+
+def test_unknown_middle_cannot_shorten_the_withered_route() -> None:
+    board = _board((440, 590, 740, 890), 0)
+    board.nodes[2].entry = HollowZeroEntry('0000-未知')
+    assert route_around_loop(board, [board.nodes[3]], set(), set(), exclude_unknown=True) is None
+    board.edges[1].append(3)
+    assert route_around_loop(board, [board.nodes[3]], set(), set(), exclude_unknown=True)[0] is board.nodes[1]
+
+
+def test_withered_avoids_locked_shortcut_but_allows_only_gate() -> None:
+    board = _board((440, 590, 740, 890), 1)
+    board.nodes[0].entry = HollowZeroEntry('0020-门扉禁闭-财富')
+    board.nodes[2].entry = HollowZeroEntry('0040-危机')
+    board.edges = {1: [0, 2], 0: [3], 2: [3]}
+    goal = board.nodes[3]
+    assert route_around_loop(board, [goal], set(), {'危机'}, exclude_unknown=True)[0] == board.nodes[2]
+    board.edges[1] = [0]
+    assert route_around_loop(board, [goal], set(), {'危机'}, exclude_unknown=True)[0] == board.nodes[0]

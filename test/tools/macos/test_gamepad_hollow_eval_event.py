@@ -307,3 +307,114 @@ def test_speculator_game_only_accepts_exit(event: GamepadHollowEvalEvent) -> Non
     event.last_screenshot_time += 1
     event._choose_configured_list_row(game, words, Rect(228, 292, 827, 382))
     event.ctx.controller.btn_tap.assert_called_once()
+
+
+def test_quarantine_gate_skips_dimmed_scan_and_does_not_confirm_leave(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '异化检疫门')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_up')
+    assert event._last_action[:2] == ('异化检疫门', '强行闯入通道')
+
+
+def test_support_bangboo_uses_original_priority(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '助战邦布')
+    event.ctx.withered_domain.challenge_config = SimpleNamespace(resonium_priority=['邦布 气压布'])
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+
+
+def test_guardian_prompt_requires_warning_and_one_confirm(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '守门人战斗')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_researcher_matches_recovery_variant_and_prioritizes_catalyst(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '假面研究者')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    assert event._last_action[1] == '想要催化剂'
+
+
+def test_swift_supply_moves_to_original_pressure_choice(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '及时补给')
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+
+
+def test_corruption_clears_only_focused_card_once(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '清除侵蚀')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_researcher_duplicate_config_label_is_one_focused_row(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '研究者重复选项')
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    assert event._last_action[1] == '战斗物资'
+
+
+def test_advanced_resonium_only_confirms_single_received_card(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '进阶鸣徽')
+    result = event.try_respond()
+    assert result is not None and event._last_action, result.status if result else None
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+@pytest.mark.parametrize(('speed', 'key'), [(True, 'dpad_down'), (False, 'south')])
+def test_rescue_respects_normal_and_speed_event_rules(event: GamepadHollowEvalEvent, speed: bool, key: str) -> None:
+    event.ctx.withered_domain.force_only_boss = speed
+    _load(event, '救助伤员')
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with(key)
+
+
+@pytest.mark.parametrize('page', ['等待增援', '无人待命', '增援补给'])
+def test_support_waiting_text_is_not_a_team_replacement(event: GamepadHollowEvalEvent, page: str) -> None:
+    _load(event, page)
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+    assert not event._support_slot_sent
+
+
+@pytest.mark.parametrize('speed', [True, False])
+def test_only_normal_challenge_enters_final_battle(event: GamepadHollowEvalEvent, speed: bool) -> None:
+    _load(event, '危险目标')
+    event.ctx.withered_domain.force_only_boss = speed
+    event.try_respond()
+    if speed:
+        event.ctx.controller.btn_tap.assert_not_called()
+    else:
+        event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_withered_victory_screen_and_denny_receipt(recognition: SimpleNamespace) -> None:
+    from zzz_od.operation.gamepad.hollow_eval_battle import completed_mission
+    from zzz_od.operation.gamepad.withered_domain import GamepadWitheredFinish
+
+    ctx = SimpleNamespace(**vars(recognition), controller=Mock(), compendium_service=Mock())
+    ctx.compendium_service.get_mission_list_data.return_value = []
+    op = GamepadWitheredFinish(ctx, '旧都列车-内部')
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock(return_value='结算凭证')
+    path = Path(__file__).resolve().parents[3] / 'screens' / '零号空洞-入口' / 'ios_wdcomplete.webp'
+    op.last_screenshot = cv2_utils.read_image(str(path))
+    nav = op.back_op.selector.navigation
+    nav.last_screenshot = op.last_screenshot
+    assert completed_mission(nav) == op.mission
+    op.last_screenshot_time = 1
+    op.confirm()
+    ctx.controller.btn_tap.assert_not_called()
+    op.last_screenshot_time += 1
+    op.confirm()
+    assert op._reward is True
+    ctx.controller.btn_tap.assert_called_once_with('east')
+    op.mission = '施工废墟-内部'
+    assert op.confirm().is_fail
+    ctx.controller.btn_tap.assert_called_once_with('east')
