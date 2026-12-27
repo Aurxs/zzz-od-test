@@ -72,3 +72,16 @@ def test_started_state_requires_running_marker() -> None:
     op.last_screenshot_time = 2
     result = op.manage()
     assert result.is_success and result.data['claimed'] is False
+
+
+def test_manual_entry_opens_log_once() -> None:
+    op = operation()
+    op.ctx.ocr.run_ocr.return_value = dict.fromkeys(('经营方针', '派驻邦布', '经营', '游历', '邻里街坊'))
+    op.manage()
+    op.last_screenshot_time += 1
+    op.manage()
+    op.ctx.controller.btn_tap.assert_called_once_with('west')
+    op.ctx.ocr.run_ocr.return_value = {'经营日志自动托管开始托管': []}
+    op.last_screenshot_time += 1
+    op.manage()
+    assert [c.args[0] for c in op.ctx.controller.btn_tap.call_args_list] == ['west', 'west']
