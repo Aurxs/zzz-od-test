@@ -134,3 +134,88 @@ def test_licence_animation_retries_only_same_settlement_once() -> None:
         op.last_screenshot_time = ts
         op._finish_settlement()
     assert [call.args for call in ctx.controller.btn_tap.call_args_list] == [('east',), ('east',)]
+
+
+def test_unvisited_empty_point_requires_two_frames_and_locked_gate() -> None:
+    from one_dragon.base.geometry.rectangle import Rect
+    from zzz_od.hollow_zero.game_data.hollow_zero_event import HollowZeroEntry
+    from zzz_od.hollow_zero.hollow_map.hollow_zero_map import (
+        HollowZeroMap,
+        HollowZeroMapNode,
+    )
+    from zzz_od.operation.gamepad.hollow_eval_board import GamepadHollowEvalStep
+
+    domain = SimpleNamespace(level_info=SimpleNamespace(phase=1), had_been_entry=Mock(return_value=False))
+    ctx = SimpleNamespace(controller=Mock(), tm=TemplateMatcher(TemplateLoader()), withered_domain=domain,
+                          ocr=Mock(run_ocr=Mock(return_value={})))
+    step = GamepadHollowEvalStep(ctx, stop_on_merit=True)
+    step._after_round_wait = Mock()
+    step.save_screenshot = Mock(return_value='空点')
+    step.floor = 2
+    nodes = [HollowZeroMapNode(Rect(*rect), HollowZeroEntry(name), confidence=.98) for name, rect in (
+        ('0000-当前', (900, 803, 1021, 913)), ('0073-业绩考察点空', (1443, 325, 1570, 430)),
+        ('0010-门扉禁闭-侵蚀', (1302, 450, 1426, 551)),
+        ('0001-空白已通行', (1443, 450, 1570, 551)),
+    )]
+    board = HollowZeroMap(nodes, 0, {0: [], 1: [3], 2: [3], 3: [1, 2]})
+    root = Path(__file__).resolve().parents[3] / 'screens/零号空洞-事件'
+    step.last_screenshot = cv2_utils.read_image(str(root / '手柄-空考察点初见.webp'))
+    step.last_screenshot_time = 1
+    assert not step._merit_stop(board).is_success
+    assert not step._merit_stop(board).is_success
+    step.last_screenshot = cv2_utils.read_image(str(root / '手柄-空考察点复核.webp'))
+    step.last_screenshot_time = 2
+    result = step._merit_stop(board)
+    assert result.is_success and result.data['empty_before_visit'] and not result.data['weekly_cap_screenshot']
+    domain.had_been_entry.return_value = True
+    assert not step._empty_behind_gate(board)
+    domain.had_been_entry.return_value = False
+    nodes[2].confidence = .4
+    assert not step._empty_behind_gate(board)
+    nodes[2].confidence = .98
+    step.last_screenshot[:] = 0
+    assert not step._empty_behind_gate(board)
+
+
+def test_empty_settlement_animation_then_verified_return(monkeypatch: pytest.MonkeyPatch) -> None:
+    ocr = OnnxOcrMatcher(OnnxOcrParam(use_gpu=False, det_limit_side_len=1920))
+    assert ocr.init_model()
+    loader = ProfileScreenContext()
+    loader.reload()
+    ctx = SimpleNamespace(controller=Mock(), ocr=ocr, tm=TemplateMatcher(TemplateLoader()), screen_loader=loader,
+                          run_context=SimpleNamespace(is_context_running=True))
+    op = GamepadHollowEvalFinish(ctx, {
+        'floor': 2, 'empty_merit_tile': True, 'empty_before_visit': True, 'screenshot': '空点',
+    })
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock(side_effect=['结算', '街区'])
+    root = Path(__file__).resolve().parents[3] / 'screens/零号空洞-事件'
+    try:
+        for ts, label in ((1, '动画'), (2, '完成'), (3, '完成')):
+            op.last_screenshot = cv2_utils.read_image(str(root / f'手柄-空点结算{label}.webp'))
+            op.last_screenshot_time = ts
+            result = op._finish_settlement()
+            assert result is not None and not result.is_fail
+            if ts != 3:
+                ctx.controller.btn_tap.assert_not_called()
+        ctx.controller.btn_tap.assert_called_once_with('east')
+        receipt = op._returned().data
+        assert receipt['empty_before_visit'] and not receipt['weekly_cap_confirmed']
+        assert receipt['merit_increase'] is None
+    finally:
+        ocr.cleanup()
+    app = object.__new__(HollowEvalSpeedApp)
+    app.ctx = ctx
+    app._after_round_wait = Mock()
+    record = SimpleNamespace(run_status_under_now=AppRunRecord.STATUS_WAIT, daily_run_times=0,
+                             update_status=Mock(), check_and_update_status=Mock())
+    record.update = Mock(side_effect=lambda name, value, save: setattr(record, name, value))
+    app.run_record = record
+    child = Mock(return_value=SimpleNamespace(execute=lambda: OperationResult(
+        True, GamepadHollowEvalFinish.STATUS_RETURNED, receipt,
+    )))
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setattr(hollow_eval_run, 'GamepadHollowEvalRun', child)
+    assert app.check_first_screen().is_success
+    child.assert_called_once()
+    assert record.no_eval_point and record.daily_run_times == 1
