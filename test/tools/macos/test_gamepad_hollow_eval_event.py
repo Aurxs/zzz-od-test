@@ -418,3 +418,71 @@ def test_withered_victory_screen_and_denny_receipt(recognition: SimpleNamespace)
     op.mission = '施工废墟-内部'
     assert op.confirm().is_fail
     ctx.controller.btn_tap.assert_called_once_with('east')
+
+
+def test_train_rift_options_and_continuation(event: GamepadHollowEvalEvent) -> None:
+    event.ctx.withered_domain.force_only_boss = False
+    for name in ('裂隙首项', '裂隙末项', '裂隙省略号', '裂隙结果'):
+        _load(event, name)
+        if name.endswith('项'):
+            assert event.identify_entry() == '裂隙'
+        assert event.try_respond() is not None
+        event.try_respond()
+    assert [call.args[0] for call in event.ctx.controller.btn_tap.call_args_list] == [
+        'dpad_down', 'south', 'south', 'south',
+    ]
+
+
+def test_rift_reward_requires_both_known_cards(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '裂隙双卡')
+    service = event.ctx.withered_domain.data_service
+    known = service.cate_2_resonium.pop('以太')
+    assert event.try_respond() is not None
+    event.ctx.controller.btn_tap.assert_not_called()
+    service.cate_2_resonium['以太'] = known
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_researcher_unlisted_focus_only_moves_to_known_option(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '研究者未配置焦点')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    _load(event, '研究者物资焦点')
+    event.try_respond()
+    assert event._last_action[1] == '拿点垃圾物资'
+    assert [call.args[0] for call in event.ctx.controller.btn_tap.call_args_list] == ['dpad_down', 'south']
+
+
+def test_treasure_party_order_and_speed_exit(event: GamepadHollowEvalEvent) -> None:
+    domain = event.ctx.withered_domain
+    domain.force_only_boss = False
+    _load(event, '前人藏宝正文')
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+    _load(event, '前人藏宝分行')
+    event.try_respond()
+    assert event._normalized_event_text(event._last_action[1]) == '拜托3号队员'
+    assert event.ctx.controller.btn_tap.call_args.args == ('dpad_down',)
+    _load(event, '前人藏宝焦点')
+    event.try_respond()
+    assert event.ctx.controller.btn_tap.call_args.args == ('south',)
+    domain.force_only_boss = True
+    event.handle_init()
+    _load(event, '前人藏宝分行')
+    event.try_respond()
+    assert event._last_action[1] == '离开'
+    assert event.ctx.controller.btn_tap.call_args.args == ('dpad_down',)
+
+
+def test_logistics_station_label_and_three_rewards(event: GamepadHollowEvalEvent) -> None:
+    for name in ('后勤站正文', '后勤站选项', '后勤站三卡'):
+        _load(event, name)
+        assert event.try_respond() is not None
+        event.try_respond()
+        if name == '后勤站选项':
+            assert event._last_action[1] == '热情夸赞他们，空手套物资'
+    assert event._last_action == ('获得战利品', '[能量]尖笑', '[支援]冲力反馈装置', '[决斗]震荡拳套')
+    assert [call.args[0] for call in event.ctx.controller.btn_tap.call_args_list] == ['south'] * 3
