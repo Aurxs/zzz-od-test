@@ -26,7 +26,8 @@ def recognition() -> Iterator[SimpleNamespace]:
     assert ocr.init_model()
     screens = ProfileScreenContext()
     screens.reload()
-    yield SimpleNamespace(ocr=ocr, screen_loader=screens, tm=TemplateMatcher(TemplateLoader()))
+    templates = TemplateLoader()
+    yield SimpleNamespace(ocr=ocr, screen_loader=screens, tm=TemplateMatcher(templates), template_loader=templates)
     ocr.cleanup()
 
 
@@ -260,3 +261,49 @@ def test_treasure_only_moves_for_verified_timed_mission_decline(
         event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
     else:
         event.ctx.controller.btn_tap.assert_not_called()
+
+
+def test_inline_retry_is_bounded_and_excludes_choices(event: GamepadHollowEvalEvent) -> None:
+    """动画期未推进时仅同一正文补一次，选项确认仍不补按。"""
+    signature = ('投机客', '对话')
+    for timestamp in (10., 10., 11., 13., 16., 23.):
+        event.last_screenshot_time = timestamp
+        event._advance_inline(signature)
+    assert event.ctx.controller.btn_tap.call_count == 2
+    for timestamp in (24., 30.):
+        event.last_screenshot_time = timestamp
+        event._tap('south', ('投机客', '离开'))
+    assert event.ctx.controller.btn_tap.call_count == 3
+
+
+def test_catalyst_title_cannot_replace_select_button(event: GamepadHollowEvalEvent) -> None:
+    from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
+
+    _load(event, '战后鸣徽')
+    event.ctx.withered_domain.challenge_config.resonium_priority = ['闪避']
+    image, words = event._read('手柄-速刷鸣徽')
+    heading = MatchResultList()
+    heading.append(MatchResult(1, 585, 35, 214, 30))
+    event._read = Mock(return_value=(image, {'请选择要催化的鸣徽': heading, **words}))
+    assert event._resonium() is not None
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+
+
+def test_speculator_game_only_accepts_exit(event: GamepadHollowEvalEvent) -> None:
+    from one_dragon.base.geometry.rectangle import Rect
+    from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
+
+    words = {}
+    for name, x, y in [('「石头剪子布」高手', 166, 21), ('石头', 310, 336), ('剪子', 309, 441),
+                       ('布', 310, 546), ('不玩了', 309, 653)]:
+        words[name] = MatchResultList()
+        words[name].append(MatchResult(1, x, y - 12, 100, 24))
+    game = event._configured_list_event(words)
+    assert game is not None
+    event.last_screenshot_time = 1
+    event._choose_configured_list_row(game, words, Rect(228, 292, 827, 382))
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    del words['不玩了']
+    event.last_screenshot_time += 1
+    event._choose_configured_list_row(game, words, Rect(228, 292, 827, 382))
+    event.ctx.controller.btn_tap.assert_called_once()

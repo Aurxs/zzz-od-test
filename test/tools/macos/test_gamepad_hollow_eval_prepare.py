@@ -109,3 +109,25 @@ def test_download_requires_unique_cancel_focus(monkeypatch: pytest.MonkeyPatch) 
     op._missing_resources()
     op._missing_resources()
     assert ctx.controller.btn_tap.call_args_list == [call('dpad_left'), call('south')]
+
+
+def test_authorized_download_confirms_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """只在明确授权且确定高亮时触发一次下载。"""
+    from zzz_od.operation.gamepad import hollow_eval_speed as speed
+
+    ctx = SimpleNamespace(controller=Mock(), ocr=Mock())
+    ctx.ocr.run_ocr.return_value = {'A': [], '选择': []}
+    op = GamepadHollowEvalPrepare(ctx, allow_resource_download=True)
+    op._after_round_wait = Mock()
+    op.last_screenshot = Mock()
+    words = {}
+    for name in ('取消', '确定'):
+        matches = Mock()
+        matches.__len__ = Mock(return_value=1)
+        matches.max.rect = name
+        words[name] = matches
+    op.navigation._read_area = Mock(return_value=(None, words))
+    monkeypatch.setattr(speed, 'has_filled_highlight', lambda image, rect, color: rect == '确定')
+    op._missing_resources()
+    op._missing_resources()
+    ctx.controller.btn_tap.assert_called_once_with('south')
