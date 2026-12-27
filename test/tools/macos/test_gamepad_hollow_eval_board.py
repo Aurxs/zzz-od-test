@@ -517,3 +517,112 @@ def test_withered_avoids_locked_shortcut_but_allows_only_gate() -> None:
     assert route_around_loop(board, [goal], set(), {'危机'}, exclude_unknown=True)[0] == board.nodes[2]
     board.edges[1] = [0]
     assert route_around_loop(board, [goal], set(), {'危机'}, exclude_unknown=True)[0] == board.nodes[0]
+
+
+@pytest.mark.parametrize('key', ['bangboo', 'text'])
+def test_shop_rest_requires_distinct_icon_and_pressure_drop(key: str) -> None:
+    from one_dragon.base.matcher.template_matcher import TemplateMatcher
+    from one_dragon.base.screen.template_loader import TemplateLoader
+
+    loader = TemplateLoader()
+    op = GamepadHollowEvalStep(SimpleNamespace(tm=TemplateMatcher(loader)))
+    op.last_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    nodes = [HollowZeroMapNode(Rect(x, 345, x + 256, 604), HollowZeroEntry(name), confidence=0.98)
+             for x, name in zip((560, 830, 1100), ('0000-当前', '0001-未知', '0019-邦布商人'), strict=True)]
+    board = HollowZeroMap(nodes, 0, {0: [1], 1: [0, 2], 2: [1]})
+    assert not op._shop_rest(board, nodes[1])
+    icon = loader.get_template('ios_gamepad', f'hollow_rest_{key}').raw
+    op.last_screenshot[421:421 + icon.shape[0], 862:862 + icon.shape[1]] = icon
+    assert op._shop_rest(board, nodes[1])
+    assert not op._elite_helper(board, nodes[1])
+    op.before = {(1, 0): '休息区', (2, 0): '邦布商人'}
+    op.moved_node = SimpleNamespace(entry=SimpleNamespace(entry_name='休息区'))
+    op.direction = (1, 0)
+    op.floor = op._before_floor = 1
+    op._before_reward = (90, 1807)
+    op._reward_hud = Mock(side_effect=[(90, 1807), (60, 1807)])
+    assert not op._narrow_reward_receipt({(1, 0): '邦布商人'})
+    assert op._narrow_reward_receipt({(1, 0): '邦布商人'})
+
+
+@pytest.mark.parametrize('has_exit', [True, False])
+def test_post_merit_hidden_exit_uses_original_route_only_when_no_exit_exists(has_exit: bool) -> None:
+    board = _board((440, 590, 740, 890), 0)
+    if has_exit:
+        board.nodes[3].entry = HollowZeroEntry('0032-传送点')
+        board.edges[2] = [1]
+    board.nodes[1].path_first_node = board.nodes[1]
+    ctx = SimpleNamespace(
+        controller=Mock(), withered_domain=SimpleNamespace(
+            level_info=SimpleNamespace(level=2, phase=2), get_next_to_move=Mock(return_value=board.nodes[1]),
+            _get_avoid=Mock(return_value=[]),
+        ),
+    )
+    step = GamepadHollowEvalStep(ctx, stop_on_merit=True)
+    step.merit_award_floor = step.floor = 2
+    step._after_round_wait = Mock()
+    step.active_board = Mock(return_value=board)
+    step.save_screenshot = Mock()
+    assert step.move().is_fail is has_exit
+    assert ctx.controller.btn_tap.call_count == int(not has_exit)
+
+
+def test_last_coin_box_can_reset_pressure_only_with_balance_and_shop_shift() -> None:
+    step = GamepadHollowEvalStep(SimpleNamespace(controller=Mock()))
+    step.before = {(1, 0): '齿轮硬币箱', (2, 0): '邦布商人'}
+    step.direction = (1, 0)
+    step.floor = step._before_floor = 1
+    step.moved_node = SimpleNamespace(entry=SimpleNamespace(entry_name='齿轮硬币箱'))
+    step._before_reward = (90, 2231)
+    step._reward_hud = Mock(side_effect=[(0, 2231), (0, 2761), (0, 2761)])
+    assert not step._narrow_reward_receipt({(1, 0): '邦布商人'})
+    assert not step._narrow_reward_receipt({(2, 0): '邦布商人'})
+    assert step._narrow_reward_receipt({(1, 0): '邦布商人'})
+
+
+def test_blue_animation_in_same_column_is_not_three_guardians() -> None:
+    from pathlib import Path
+
+    import cv2
+
+    path = Path(__file__).resolve().parents[3] / 'screens' / '零号空洞-事件' / '手柄-棋盘蓝紫过渡.webp'
+    screen = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    nodes = [
+        HollowZeroMapNode(Rect(x - 75, y - 65, x + 75, y + 65), HollowZeroEntry('0040-守门人'))
+        for x, y in ((659, 636), (662, 360), (661, 499))
+    ]
+    assert hollow_eval_board._has_white_tiles(screen, HollowZeroMap(nodes, 0, {}))
+    assert not hollow_eval_board._has_white_tiles(screen, HollowZeroMap(nodes[:1], 0, {}))
+
+
+def test_blind_box_transition_requires_new_exit_and_stable_map() -> None:
+    step = GamepadHollowEvalStep(SimpleNamespace())
+    step.moved_node = SimpleNamespace(entry=SimpleNamespace(entry_name='盲盒区域'))
+    step._before_floor = step.floor = 1
+    step.direction = (1, 0)
+    step.before = {(1, 0): '盲盒区域', (0, 1): '危机', (2, 0): '齿轮硬币箱'}
+    after = {(i, 0): '空白未通行' for i in range(1, 8)}
+    assert not step._same_floor_portal(after)
+    assert not step._same_floor_portal(after)
+    after[(4, 0)] = '不宜久留'
+    assert not step._same_floor_portal(after)
+    assert step._same_floor_portal(after)
+
+
+@pytest.mark.parametrize('row,coins', [
+    ({(1, 0): '危机', (2, 0): '齿轮硬币箱', (3, 0): '齿轮硬币箱', (4, 0): '邦布商人', (5, 0): '守门人'}, (2814, 2867)),
+    ({(1, 0): '齿轮硬币箱', (2, 0): '齿轮硬币箱', (3, 0): '齿轮硬币箱', (4, 0): '危机'}, (4992, 5522)),
+])
+def test_identical_coin_rows_need_both_reward_and_exact_row_collapse(
+    row: dict[tuple[int, int], str], coins: tuple[int, int],
+) -> None:
+    op = GamepadHollowEvalStep(SimpleNamespace())
+    op.direction = (0, 1)
+    op.floor = op._before_floor = 1
+    op.moved_node = SimpleNamespace(entry=SimpleNamespace(entry_name='齿轮硬币箱'))
+    op._before_reward = (40, coins[0])
+    op._reward_hud = Mock(side_effect=[(40, coins[0]), (50, coins[1]), (50, coins[1])])
+    op.before = row | {(x, 1): name for (x, _), name in row.items()} | {(0, 1): '齿轮硬币箱'}
+    assert not op._narrow_reward_receipt(row)
+    assert op._narrow_reward_receipt(row)
+    assert not op._narrow_reward_receipt(dict(list(row.items())[:-1]))
