@@ -473,7 +473,7 @@ def test_withered_keeps_guardian_target_but_does_not_reverse_in_corridor() -> No
     assert op.moved_node is board.nodes[2]
 
 
-@pytest.mark.parametrize('revealed', ['空白未通行', '插件获取'])
+@pytest.mark.parametrize('revealed', ['空白未通行', '插件获取', '齿轮硬币箱', '鸣徽催化剂'])
 def test_breaking_wall_does_not_count_as_a_move(monkeypatch: pytest.MonkeyPatch, revealed: str) -> None:
     board = _board((440, 590, 740, 890), 0)
     board.nodes[1].entry = HollowZeroEntry('0023-残破的障碍物', can_visited_times=5)
@@ -489,13 +489,16 @@ def test_breaking_wall_does_not_count_as_a_move(monkeypatch: pytest.MonkeyPatch,
     step.active_board = Mock(return_value=board)
     step.last_screenshot_time = 12
     step._wall_inputs = 1
+    step._recent_routes.append(((2, 1, (), None), (1, 0)))
     cells = dict(step.before)
     monkeypatch.setattr(hollow_eval_board, '_board_cells', lambda _board: cells)
     assert '等待相邻' in step.move().status
     ctx.controller.btn_tap.assert_called_once_with('dpad_right')
     step.last_screenshot_time += 2
+    board.nodes[1].entry = HollowZeroEntry(f"0001-{revealed}")
     cells[1, 0] = revealed
     assert '重新寻路' in step.move().status
+    assert not step._recent_routes
     ctx.withered_domain.update_context_after_move.assert_not_called()
     assert step.direction is None
 

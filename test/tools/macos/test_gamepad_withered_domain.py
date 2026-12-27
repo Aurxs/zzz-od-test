@@ -129,3 +129,134 @@ def test_resume_requires_exact_mission_and_current_confirm_focus() -> None:
     op.deploy()
     ctx.controller.btn_tap.assert_called_once_with('south')
     assert op.resume_mission == '旧都列车-内部'
+
+
+def test_large_tv_battle_requires_landing_layout_and_reward() -> None:
+    from one_dragon.base.geometry.rectangle import Rect
+    from one_dragon.base.matcher.ocr.onnx_ocr_matcher import (
+        OnnxOcrMatcher,
+        OnnxOcrParam,
+    )
+    from one_dragon.base.screen.profile_screen_context import ProfileScreenContext
+    from one_dragon.utils import cv2_utils
+    from zzz_od.operation.gamepad.withered_domain import GamepadWitheredStep
+
+    ocr = OnnxOcrMatcher(OnnxOcrParam(use_gpu=False, det_limit_side_len=1920))
+    assert ocr.init_model()
+    loader = ProfileScreenContext()
+    loader.reload()
+    step = GamepadWitheredStep(SimpleNamespace(ocr=ocr, controller=Mock(), screen_loader=loader), None)
+    step.before_board = SimpleNamespace(current_idx=0, nodes=[SimpleNamespace(pos=Rect(1063, 254, 1236, 404))])
+    step.moved_node = SimpleNamespace(entry=SimpleNamespace(entry_name='休息区'), pos=Rect(921, 441, 1239, 740))
+    step.before = {(-3, 1): '危机', (-2, 3): '插件获取', (0, 3): '临时拍档', (-1, -1): '开启的门',
+                   (-3, 2): '休息区', (0, 2): '休息区', (-3, 0): '侵蚀', (-2, 2): '盲盒区域', (1, 3): '守门人'}
+    after = {(-2, 0): '危机', (1, 0): '及时补给', (-1, 2): '插件获取', (1, 2): '临时拍档', (0, 1): '邦布商人',
+             (0, -2): '开启的门', (1, 1): '安全区', (-2, 1): '休息区', (-2, -1): '侵蚀', (2, 2): '守门人'}
+    step.direction = (0, 1)
+    step.floor = step._before_floor = 1
+    root = Path(__file__).resolve().parents[3] / 'screens/零号空洞-事件'
+    try:
+        step.last_screenshot = cv2_utils.read_image(str(root / '手柄-大电视战前.webp'))
+        step._before_reward = step._reward_hud()
+        assert step._before_reward == (90, 2496)
+        assert not step._narrow_reward_receipt(after)
+        step.last_screenshot = cv2_utils.read_image(str(root / '手柄-大电视战后.webp'))
+        assert step._reward_hud() == (0, 3197)
+        assert step._narrow_reward_receipt(after)
+        shuffled = {**after, (1, 0): '邦布商人', (0, 1): '安全区', (1, 1): '齿轮硬币箱'}
+        assert step._narrow_reward_receipt(shuffled)
+        assert not step._narrow_reward_receipt({**after, (1, 0): '未知'})
+        assert not step._narrow_reward_receipt({pos: shuffled[pos] for pos in ((1, 0), (0, 1), (1, 1))})
+        step.moved_node.pos = Rect(1063, 440, 1236, 582)
+        assert not step._narrow_reward_receipt(after)
+        step.direction = (-1, 0)
+        step.floor = step._before_floor = 2
+        step.before_board.nodes[0].pos = Rect(1249, 253, 1427, 403)
+        step.moved_node.pos = Rect(913, 278, 1238, 571)
+        step.before = {(-4, 2): '及时补给', (-3, 0): '临时拍档', (0, 3): '邦布商人', (-4, 0): '失联',
+                       (-1, 3): '门扉禁闭-财富', (-1, 2): '通道', (-4, 3): '守门人'}
+        after = {(-2, 2): '及时补给', (-1, 0): '临时拍档', (2, 3): '邦布商人', (-2, 0): '失联',
+                 (1, 3): '门扉禁闭-财富', (1, 2): '通道', (-2, 3): '守门人',
+                 (1, 0): '齿轮硬币箱', (0, 1): '邦布商人', (1, 1): '安全区'}
+        step.last_screenshot = cv2_utils.read_image(str(root / '手柄-侧入大电视战前.webp'))
+        step._before_reward = step._reward_hud()
+        assert step._before_reward == (50, 3681)
+        step.last_screenshot = cv2_utils.read_image(str(root / '手柄-侧入大电视战后.webp'))
+        assert step._reward_hud() == (50, 4137)
+        assert step._narrow_reward_receipt(after)
+        step.direction = (0, 1)
+        assert not step._narrow_reward_receipt(after)
+        step.ctx.controller.btn_tap.assert_not_called()
+    finally:
+        ocr.cleanup()
+
+
+def test_locked_train_reentry_requires_matching_zone() -> None:
+    from one_dragon.base.matcher.ocr.onnx_ocr_matcher import (
+        OnnxOcrMatcher,
+        OnnxOcrParam,
+    )
+    from one_dragon.base.screen.profile_screen_context import ProfileScreenContext
+    from one_dragon.utils import cv2_utils
+
+    ocr = OnnxOcrMatcher(OnnxOcrParam(use_gpu=False, det_limit_side_len=1920))
+    assert ocr.init_model()
+    loader = ProfileScreenContext()
+    loader.reload()
+    ctx = SimpleNamespace(ocr=ocr, controller=Mock(), screen_loader=loader, compendium_service=Mock())
+    ctx.compendium_service.get_mission_list_data.return_value = []
+    try:
+        path = Path(__file__).resolve().parents[3] / 'screens/零号空洞-入口/ios_wd_locked_train.webp'
+        image = cv2_utils.read_image(str(path))
+        for mission, expected in (('旧都列车-内部', True), ('施工废墟-内部', False)):
+            op = GamepadWitheredSelect(ctx, mission)
+            op.last_screenshot = op.navigation.last_screenshot = image
+            assert op._zone_screen() is expected
+        ctx.controller.btn_tap.assert_not_called()
+    finally:
+        ocr.cleanup()
+
+
+def test_empty_point_does_not_write_before_extra_exit() -> None:
+    from zzz_od.hollow_zero.hollow_runner import HollowRunner
+    from zzz_od.operation.gamepad.withered_domain import GamepadWitheredStep
+
+    runner = object.__new__(HollowRunner)
+    runner.ctx = SimpleNamespace(withered_domain=SimpleNamespace(level_info=SimpleNamespace(level=2, phase=1),
+                                                               had_been_entry=Mock(return_value=False)))
+    runner.config = SimpleNamespace(mission_name='旧都列车-内部', extra_task='刷满业绩点', extra_exit='2层业绩后退出')
+    runner.run_record = SimpleNamespace(is_finished_by_day=Mock(return_value=False),
+                                        is_finished_by_weekly_times=Mock(return_value=True), no_eval_point=False)
+    board = SimpleNamespace(nodes=[SimpleNamespace(entry=SimpleNamespace(entry_name='业绩考察点空'), confidence=.98)],
+                            contains_entry=lambda name: name == '业绩考察点空')
+    op = GamepadWitheredStep(SimpleNamespace(controller=Mock()), runner)
+    op.floor = 2
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock(return_value='空点')
+    assert op._merit_stop(board).is_success
+    assert op.empty_point_proof == '空点' and not runner.run_record.no_eval_point
+    assert runner._check_extra_task_finished(None, board)
+    assert runner.run_record.no_eval_point
+
+
+def test_wait_for_first_board_on_every_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from zzz_od.operation.gamepad import hollow_eval_board
+    from zzz_od.operation.gamepad.withered_domain import GamepadWitheredStep
+
+    step = GamepadWitheredStep(SimpleNamespace(controller=Mock()), None)
+    step.handle_init()
+    board = Mock()
+    cells = {(0, -1): '门扉禁闭-侵蚀'}
+    monkeypatch.setattr(hollow_eval_board, '_board_cells', lambda _: cells)
+    step.floor = 1
+    assert not step._board_settled(board)
+    cells.update({(-1, 0): '未知', (1, 0): '临时拍档', (2, 0): '侵蚀'})
+    assert not step._board_settled(board)
+    assert step._board_settled(board)
+    step.reset_move()
+    step.floor = 1
+    assert step._board_settled(board)
+    step.floor = 2
+    assert not step._board_settled(board)
+    assert step._board_settled(board)
+    step.ctx.controller.btn_tap.assert_not_called()
