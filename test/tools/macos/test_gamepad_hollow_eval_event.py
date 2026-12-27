@@ -122,8 +122,9 @@ def test_support_reward_respects_category_priority(event: GamepadHollowEvalEvent
     event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
 
 
-def test_support_reward_receipt_confirms_known_resonium_once(event: GamepadHollowEvalEvent) -> None:
-    _load(event, '获得战利品')
+@pytest.mark.parametrize('sample', ['获得战利品', '好大威风'])
+def test_support_reward_receipt_confirms_known_resonium_once(event: GamepadHollowEvalEvent, sample: str) -> None:
+    _load(event, sample)
     assert event.try_respond() is not None
     assert event.try_respond() is not None
     event.ctx.controller.btn_tap.assert_called_once_with('south')
@@ -359,8 +360,9 @@ def test_researcher_duplicate_config_label_is_one_focused_row(event: GamepadHoll
     assert event._last_action[1] == '战斗物资'
 
 
-def test_advanced_resonium_only_confirms_single_received_card(event: GamepadHollowEvalEvent) -> None:
-    _load(event, '进阶鸣徽')
+@pytest.mark.parametrize('sample', ['进阶鸣徽', '进阶鸣徽分行', '青柠味'])
+def test_advanced_resonium_only_confirms_single_received_card(event: GamepadHollowEvalEvent, sample: str) -> None:
+    _load(event, sample)
     result = event.try_respond()
     assert result is not None and event._last_action, result.status if result else None
     event.try_respond()
@@ -486,3 +488,77 @@ def test_logistics_station_label_and_three_rewards(event: GamepadHollowEvalEvent
             assert event._last_action[1] == '热情夸赞他们，空手套物资'
     assert event._last_action == ('获得战利品', '[能量]尖笑', '[支援]冲力反馈装置', '[决斗]震荡拳套')
     assert [call.args[0] for call in event.ctx.controller.btn_tap.call_args_list] == ['south'] * 3
+
+
+def test_ios_yixuan_support_requires_confirmed_empty_slots(event: GamepadHollowEvalEvent) -> None:
+    domain = event.ctx.withered_domain
+    domain.force_only_boss = False
+    _load(event, '仪玄单人增援')
+    assert domain.check_agent_list(event.last_screenshot) is None
+    original = event.last_screenshot.copy()
+    event.last_screenshot[966:1050, 1030:1170] = 0
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_not_called()
+    assert domain.agent_list is None
+    event.last_screenshot = original
+    event.last_screenshot_time += 1
+    event.try_respond()
+    assert domain.agent_list == [AgentEnum.YIXUAN.value, None, None]
+    assert event._support_agent == AgentEnum.PANYINHU.value
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_saw_reward_requires_upstream_assault_entry(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '钢制手锯')
+    table = event.ctx.withered_domain.data_service.cate_2_resonium
+    assault = table.pop('强袭')
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_not_called()
+    table['强袭'] = assault
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_ambush_requires_gear_coin_effect(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '埋伏选项')
+    assert event.identify_entry() == '馅饼天降'
+    _, words = event._read_event_panel()
+    label = '花费所有齿轮硬币，获得1枚S级鸣徽'
+    description = words.pop(label)
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_not_called()
+    words[label] = description
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+    assert event._last_action[1] == '忍了，买吧'
+
+
+def test_treasure_misread_quote_only_moves_toward_configured_slot(event: GamepadHollowEvalEvent) -> None:
+    event.ctx.withered_domain.force_only_boss = False
+    _load(event, '藏宝焦点引号')
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+    assert event._normalized_event_text(event._last_action[1]) == '拜托3号队员'
+
+
+def test_bank_only_moves_toward_verified_exit(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '银行业务')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('dpad_down')
+
+
+def test_bank_goodbye_needs_inline_prompt(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '银行道别')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_researcher_random_catalysis(event: GamepadHollowEvalEvent) -> None:
+    _load(event, '研究者随机催化')
+    event.try_respond()
+    event.try_respond()
+    event.ctx.controller.btn_tap.assert_called_once_with('south')

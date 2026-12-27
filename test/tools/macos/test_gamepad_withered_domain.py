@@ -11,6 +11,7 @@ from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
 from zzz_od.operation.gamepad.withered_domain import (
     GamepadWitheredDeploy,
     GamepadWitheredExplore,
+    GamepadWitheredFinish,
     GamepadWitheredSelect,
 )
 
@@ -184,8 +185,15 @@ def test_large_tv_battle_requires_landing_layout_and_reward() -> None:
         step.last_screenshot = cv2_utils.read_image(str(root / '手柄-侧入大电视战后.webp'))
         assert step._reward_hud() == (50, 4137)
         assert step._narrow_reward_receipt(after)
+        step._before_reward = (30, 2917)
+        step._reward_hud = Mock(return_value=(20, 3417))
+        assert not step._narrow_reward_receipt(after)
+        step.battle_returned = True
+        assert step._narrow_reward_receipt(after)
         step.direction = (0, 1)
         assert not step._narrow_reward_receipt(after)
+        step.reset_move()
+        assert not step.battle_returned
         step.ctx.controller.btn_tap.assert_not_called()
     finally:
         ocr.cleanup()
@@ -260,3 +268,47 @@ def test_wait_for_first_board_on_every_floor(monkeypatch: pytest.MonkeyPatch) ->
     assert not step._board_settled(board)
     assert step._board_settled(board)
     step.ctx.controller.btn_tap.assert_not_called()
+
+
+def test_period_limit_requires_notice_and_focused_confirm() -> None:
+    ctx = SimpleNamespace(controller=Mock(), compendium_service=Mock())
+    ctx.compendium_service.get_mission_list_data.return_value = []
+    op = GamepadWitheredFinish(ctx, '旧都列车-内部')
+    op._after_round_wait = Mock()
+    path = Path(__file__).resolve().parents[3] / 'screens' / '零号空洞-事件' / '手柄-结算周期上限.webp'
+    op.last_screenshot = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    image = op.last_screenshot[473:684, 640:1282]
+    confirm = MatchResultList()
+    confirm.append(MatchResult(1, 310, 140, 54, 26))
+    words = {'确认': confirm}
+    op.back_op.selector.navigation._read_area = Mock(
+        side_effect=lambda _, area: (image, words) if area == '手柄-速刷退出弹窗' else None,
+    )
+    op.confirm()
+    ctx.controller.btn_tap.assert_not_called()
+    words['算奖励次数已到达上限，将无法继续获取常规奖励中'] = MatchResultList()
+    op.confirm()
+    op.confirm()
+    ctx.controller.btn_tap.assert_called_once_with('south')
+    assert op._proof is None
+
+
+def test_empty_settlement_requires_all_eight_slots_and_two_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    from zzz_od.operation.gamepad import withered_domain
+
+    ctx = SimpleNamespace(controller=Mock(), compendium_service=Mock())
+    ctx.compendium_service.get_mission_list_data.return_value = []
+    op = GamepadWitheredFinish(ctx, '旧都列车-内部')
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock(return_value='通关空奖励')
+    monkeypatch.setattr(withered_domain, 'completed_mission', Mock(return_value=op.mission))
+    op.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=False))
+    slots = MatchResultList(only_best=False)
+    op.back_op.selector.navigation._read_area = Mock(return_value=(None, {'EMPTY': slots}))
+    for i in range(8):
+        slots.append(MatchResult(1, 50 + 125 * (i % 4), 144 + 158 * (i // 4), 60, 20))
+        op.confirm()
+        ctx.controller.btn_tap.assert_not_called()
+    op.confirm()
+    ctx.controller.btn_tap.assert_called_once_with('east')
+    assert op._reward is False
