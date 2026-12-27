@@ -72,3 +72,56 @@ def test_started_state_requires_running_marker() -> None:
     op.last_screenshot_time = 2
     result = op.manage()
     assert result.is_success and result.data['claimed'] is False
+
+
+def test_manual_entry_opens_log_once_and_respects_restart_flag() -> None:
+    op = operation()
+    op.ctx.ocr.run_ocr.return_value = dict.fromkeys(('经营方针', '派驻邦布', '经营', '游历', '邻里街坊'))
+    op.restart = False
+    assert op.manage().status == '未开启自动托管'
+    op.ctx.controller.btn_tap.assert_not_called()
+    op.restart = True
+    op.manage()
+    op.last_screenshot_time += 1
+    op.manage()
+    op.ctx.controller.btn_tap.assert_called_once_with('west')
+
+
+def test_adventure_focus_and_difficulty_do_not_dispatch() -> None:
+    from pathlib import Path
+
+    import cv2
+
+    from zzz_od.operation.gamepad.suibian_temple import GamepadTempleAdventureTarget
+
+    ctx = operation().ctx
+    op = GamepadTempleAdventureTarget(ctx, 'RESEARCH_3_4')
+    op._after_round_wait = Mock()
+    folder = Path(__file__).resolve().parents[3] / 'screens' / '随便观'
+    op.last_screenshot = cv2.cvtColor(cv2.imread(str(folder / 'ios_manual_adventure.webp')), cv2.COLOR_BGR2RGB)
+    matches = Mock()
+    matches.__len__ = Mock(return_value=1)
+    matches.max.center = SimpleNamespace(x=330, y=454)
+    ctx.ocr.run_ocr.return_value = {'游历小队': [], '制造区1': matches}
+    op.locate()
+    op.locate()
+    ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+    op._opened = True
+    op.last_screenshot = cv2.cvtColor(cv2.imread(str(folder / 'ios_manual_advtier.webp')), cv2.COLOR_BGR2RGB)
+    ctx.ocr.run_ocr.return_value = {'游历小队探索进程物资自动选择邦布派遣': []}
+    assert op.locate().data == 'RESEARCH_3_4'
+    op.mission = 'RESEARCH_3_2'
+    op.locate()
+    op.locate()
+    assert [c.args[0] for c in ctx.controller.btn_tap.call_args_list] == ['dpad_right', 'left_shoulder']
+
+
+def test_purchase_prompt_never_confirmed_or_dismissed() -> None:
+    from zzz_od.operation.gamepad.suibian_temple import GamepadTempleCloseShop
+
+    op = GamepadTempleCloseShop(operation().ctx)
+    op._after_round_wait = Mock()
+    op.last_screenshot = Mock()
+    op.ctx.ocr.run_ocr.return_value = {'经营购置采集兑换返回确认购买': []}
+    assert op.back().is_fail
+    op.ctx.controller.btn_tap.assert_not_called()
