@@ -11,6 +11,7 @@ from zzz_od.game_data.compendium import CompendiumService
 from zzz_od.gui.view.one_dragon import charge_plan_interface
 from zzz_od.operation.gamepad.double_reward import (
     make_double_reward_plan,
+    make_patrol_reward_plan,
     read_double_reward_count,
 )
 
@@ -46,10 +47,10 @@ def test_temp_plan_never_mutates_source(remaining: int, charge: int, cards: str 
 
 
 @pytest.mark.parametrize('platform', ['darwin', 'win32'])
-def test_area_patrol_event_editor_is_only_available_on_windows(
+def test_event_editors_follow_switch_on_both_supported_platforms(
     monkeypatch: pytest.MonkeyPatch, platform: str,
 ) -> None:
-    """Mac 可继续配置模拟室，巡防活动只有已适配的平台能配置。"""
+    """两平台都显示独立的模拟室与巡防编辑器，绑定同一活动开关。"""
     qapp = QApplication.instance() or QApplication([])
     monkeypatch.setattr(charge_plan_interface, 'sys', SimpleNamespace(platform=platform))
     compendium = CompendiumService()
@@ -63,7 +64,59 @@ def test_area_patrol_event_editor_is_only_available_on_windows(
     interface.on_double_reward_changed(True)
     assert interface.combat_simulation_double_reward_config_card.isEnabled()
     area_patrol = interface.area_patrol_double_reward_config_card
-    assert (area_patrol is not None) == (platform == 'win32')
+    assert area_patrol is not None and area_patrol.isEnabled()
+    assert area_patrol.category_name == '区域巡防'
+    assert area_patrol is not interface.combat_simulation_double_reward_config_card
+    interface.on_double_reward_changed(False)
+    assert not area_patrol.isEnabled()
     content.close()
     interface.close()
     qapp.processEvents()
+
+
+@pytest.mark.parametrize('multiplier', ['双倍', '二倍', '三倍'])
+def test_patrol_counter_is_anchored_to_event(multiplier: str) -> None:
+    words = {f'每日{multiplier}掉落次数': matches(700, 300, 300), '1/2': matches(1020, 300, 50),
+             '2/2': matches(1020, 700, 50), '160/240': matches(1200, 50, 100)}
+    assert read_double_reward_count(words, '区域巡防') == 1
+    del words['1/2']
+    with pytest.raises(ValueError):
+        read_double_reward_count(words, '区域巡防')
+    with pytest.raises(ValueError):
+        read_double_reward_count({'每日怪物卡双倍 2/5': matches(700, 300, 300)}, '区域巡防')
+
+
+@pytest.mark.parametrize(('charge', 'runs'), [(59, 0), (60, 1), (119, 1), (120, 2), (240, 2)])
+def test_patrol_event_uses_runs_not_cards(charge: int, runs: int) -> None:
+    source = ChargePlanItem(category_name='区域巡防', mission_type_name='扈从与私兵', predefined_team_idx=2)
+    saved = source.to_dict()
+    plan = make_patrol_reward_plan(source, 2, charge)
+    assert source.to_dict() == saved
+    if runs:
+        assert plan is not None and plan.plan_id != source.plan_id
+        assert (plan.run_times, plan.plan_times, plan.predefined_team_idx, plan.card_num) == (0, runs, 2, source.card_num)
+    else:
+        assert plan is None
+
+
+def test_patrol_rechecks_new_frame_before_using_counter() -> None:
+    from unittest.mock import Mock
+
+    from zzz_od.operation.gamepad.double_reward import GamepadCheckDoubleReward
+
+    op = GamepadCheckDoubleReward(Mock(), '区域巡防')
+    op.last_screenshot = Mock()
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock()
+    op.ctx.ocr.run_ocr.return_value = {
+        '驱动盘': matches(500, 245, 90), '扈从与私兵': matches(560, 390, 150),
+        '高塔与巨炮': matches(560, 600, 150), '每日双倍掉落次数': matches(700, 300, 300),
+        '2/2': matches(1020, 300, 50), '076/240': matches(1270, 45, 120),
+    }
+    op.last_screenshot_time = 100
+    assert not op.inspect().is_success
+    assert not op.inspect().is_success
+    op.last_screenshot_time = 101
+    assert op.inspect().is_success
+    assert (op._remaining, op._charge) == (2, 76)
+    op.ctx.controller.btn_tap.assert_not_called()
