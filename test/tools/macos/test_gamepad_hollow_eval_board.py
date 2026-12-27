@@ -488,7 +488,7 @@ def test_breaking_wall_does_not_count_as_a_move(monkeypatch: pytest.MonkeyPatch,
     step.before = {(1, 0): '残破的障碍物', (1, 2): '侵蚀', (2, 3): '传送点', (3, 1): '危机'}
     step.active_board = Mock(return_value=board)
     step.last_screenshot_time = 12
-    step._wall_inputs = 1
+    step._direction_inputs = 1
     step._recent_routes.append(((2, 1, (), None), (1, 0)))
     cells = dict(step.before)
     monkeypatch.setattr(hollow_eval_board, '_board_cells', lambda _board: cells)
@@ -629,3 +629,145 @@ def test_identical_coin_rows_need_both_reward_and_exact_row_collapse(
     assert not op._narrow_reward_receipt(row)
     assert op._narrow_reward_receipt(row)
     assert not op._narrow_reward_receipt(dict(list(row.items())[:-1]))
+
+
+@pytest.mark.parametrize(('x', 'sign', 'seconds'), [(588, -1, .18), (899, -1, .1), (1120, 1, .135), (1500, 1, .18)])
+def test_hollow_turn_uses_calibrated_stick_only_on_mac(x: int, sign: int, seconds: float) -> None:
+    from zzz_od.hollow_zero.hollow_battle import HollowBattle
+
+    ctx = SimpleNamespace(controller=Mock(), project_config=SimpleNamespace(screen_standard_width=1920),
+                          macos_config=SimpleNamespace(turn_distance_per_second=771.9, turn_stick_amplitude=.5))
+    battle = SimpleNamespace(ctx=ctx)
+    hollow_eval_battle._GamepadHollowBattle._turn_to_marker(battle, x)
+    ctx.controller.move_camera.assert_called_once_with(sign * .5, 0, press_time=pytest.approx(seconds, abs=.001))
+    ctx.controller.turn_by_distance.assert_not_called()
+    HollowBattle._turn_to_marker(battle, x)
+    ctx.controller.turn_by_distance.assert_called_once_with(sign * 50)
+
+
+@pytest.mark.parametrize('won', [False, True])
+def test_floor_result_discards_only_confirmed_previous_board(monkeypatch: pytest.MonkeyPatch, won: bool) -> None:
+    from one_dragon.base.operation.operation_base import OperationResult
+
+    ctx = SimpleNamespace(controller=Mock(), withered_domain=Mock())
+    explore = hollow_eval_board.GamepadHollowEvalExplore(ctx)
+    explore._after_round_wait = Mock()
+    explore._handle_merit_receipt = Mock(return_value=None)
+    explore.door.try_open = Mock(return_value=None)
+    explore.last_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    explore.round_by_find_area = Mock(return_value=SimpleNamespace(is_success=True))
+    explore.step.direction = (1, 0)
+    explore.step.before_path = '上一层移动前'
+    explore._combat_wait_until = 10
+    explore.event._last_action = ('守门人入口', '进入守门人战斗')
+    monkeypatch.setattr(hollow_eval_board, 'is_native_battle', Mock(return_value=False))
+    child = Mock()
+    child.return_value.execute.return_value = OperationResult(won, '进入下层' if won else '未核实')
+    monkeypatch.setattr(hollow_eval_board, 'GamepadHollowEvalBattleResult', child)
+    assert explore.explore().is_fail != won
+    assert (explore.step.direction is None) == won
+    assert (explore.step.before_path is None) == won
+    assert (explore._combat_wait_until is None) == won
+    assert (explore.event._last_action is None) == won
+    assert explore.completed == 0
+    assert ctx.withered_domain.update_to_next_level.call_count == int(won)
+    ctx.controller.btn_tap.assert_not_called()
+
+
+def test_withered_reuses_corridor_only_for_a_different_target() -> None:
+    board = _board((440, 590, 740, 890), 1)
+    goal = board.nodes[3]
+    goal.entry = HollowZeroEntry('0040-传送点')
+    goal.path_first_node = board.nodes[2]
+    context = SimpleNamespace(
+        get_next_to_move=Mock(return_value=goal), _get_avoid=Mock(return_value=[]),
+        level_info=SimpleNamespace(phase=1, level=2),
+    )
+    op = GamepadHollowEvalStep(SimpleNamespace(controller=Mock(), withered_domain=context), reuse_run=True)
+    op.use_challenge_route = True
+    op._after_round_wait = Mock()
+    op.active_board = Mock(return_value=board)
+    op.save_screenshot = Mock()
+    op.last_screenshot_time = 10
+    op.floor = 2
+    landmarks = tuple(sorted((cell, name) for cell, name in _board_cells(board).items() if name in op.LANDMARKS))
+    op._recent_routes.append(((2, 1, landmarks, None, '邂逅'), (1, 0)))
+    assert not op.move().is_fail
+    op.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+    op.reset_move()
+    op.floor = 2
+    op.last_screenshot_time += 2
+    assert op.move().is_fail
+    op.ctx.controller.btn_tap.assert_called_once()
+
+
+def test_compact_result_requires_same_row_completion() -> None:
+    op = hollow_eval_battle.GamepadHollowEvalBattleResult(SimpleNamespace(controller=Mock()))
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock()
+    op.last_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    op.round_by_find_area = Mock(side_effect=lambda _, screen, area: SimpleNamespace(
+        is_success=(screen, area) == ('零号空洞-战斗', '手柄-紧凑结果标题'),
+    ))
+    objective = {'完成关卡': _word(40, 15), '1/1': _word(480, 52)}
+    areas = {'手柄-紧凑完成关卡': objective, '手柄-紧凑结果底栏': {'A': _word(205, 25), '确定': _word(250, 25)}}
+    op.navigation._read_area = Mock(side_effect=lambda _, area: (None, areas[area]))
+    op.confirm()
+    op.ctx.controller.btn_tap.assert_not_called()
+    objective['1/1'] = _word(480, 15)
+    op.confirm()
+    op.confirm()
+    op.ctx.controller.btn_tap.assert_called_once_with('south')
+
+
+def test_bank_left_on_resume_is_not_a_new_detour() -> None:
+    board = _board((440, 590, 740, 890), 1)
+    bank, _, route, goal = board.nodes
+    bank.entry = HollowZeroEntry('0056-零号银行')
+    bank.path_first_node = bank
+    goal.entry = HollowZeroEntry('0040-传送点')
+    goal.path_first_node = route
+    context = SimpleNamespace(
+        get_next_to_move=Mock(side_effect=[bank, goal]), _get_avoid=Mock(return_value=[]),
+        level_info=SimpleNamespace(phase=1, level=2), update_context_after_move=Mock(),
+    )
+    op = GamepadHollowEvalStep(SimpleNamespace(controller=Mock(), withered_domain=context), reuse_run=True)
+    op.use_challenge_route = True
+    op._after_round_wait = Mock()
+    op.active_board = Mock(return_value=board)
+    op.save_screenshot = Mock()
+    op.last_screenshot_time = 10
+    op.floor = 2
+    marks = (((3, 0), '传送点'),)
+    op._recent_routes.append(((2, 1, marks, None, '传送点'), (1, 0)))
+    assert not op.move().is_fail
+    context.update_context_after_move.assert_called_once_with(board, bank, update_current=False)
+    op.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+
+
+def test_stationary_support_retries_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    board = _board((440, 590, 740, 890), 0)
+    board.nodes[1].entry = HollowZeroEntry('0009-呼叫增援')
+    ctx = SimpleNamespace(controller=Mock(), withered_domain=Mock())
+    step = GamepadHollowEvalStep(ctx, reuse_run=True)
+    step.use_challenge_route = True
+    step._after_round_wait = Mock()
+    step.direction = (1, 0)
+    step.floor = step._before_floor = 3
+    step.moved_node = board.nodes[1]
+    step.before_board = board
+    step.before = {(1, 0): '呼叫增援', (2, 0): '休息区', (0, -4): '邦布商人', (2, -4): '危机', (2, -2): '守门人'}
+    step.active_board = Mock(return_value=board)
+    step._before_reward = (70, 3333)
+    step._reward_hud = Mock(return_value=step._before_reward)
+    step._last_frame_time = 10
+    step._direction_inputs = 1
+    monkeypatch.setattr(hollow_eval_board, '_board_cells', lambda _board: step.before.copy())
+    step.last_screenshot_time = 12
+    step.move()
+    ctx.controller.btn_tap.assert_not_called()
+    for timestamp in (16, 25):
+        step.last_screenshot_time = timestamp
+        assert not step.move().is_success
+    ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+    ctx.withered_domain.update_context_after_move.assert_not_called()
