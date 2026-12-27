@@ -350,3 +350,89 @@ def test_mid_battle_result_does_not_confirm_final_b_prompt() -> None:
     op.navigation._read_area = Mock(return_value=(None, {}))
     assert not op.confirm().is_success
     op.ctx.controller.btn_tap.assert_not_called()
+
+
+def test_fake_neighbor_waits_for_fresh_real_edge() -> None:
+    from one_dragon.base.operation.operation_round_result import (
+        OperationRoundResultEnum,
+    )
+
+    board = _board((440, 590, 740, 890), 0)
+    board.nodes[2].path_first_node = board.nodes[1]
+    fake = SimpleNamespace(path_first_node=object())
+    context = SimpleNamespace(get_next_to_move=Mock(side_effect=[fake, board.nodes[2]]),
+                              level_info=SimpleNamespace(phase=1))
+    op = GamepadHollowEvalStep(SimpleNamespace(controller=Mock(), withered_domain=context), reuse_run=True)
+    op._after_round_wait = Mock()
+    op.active_board = Mock(return_value=board)
+    op.save_screenshot = Mock(return_value='新棋盘')
+    op.last_screenshot_time = 101
+    assert op.move().result == OperationRoundResultEnum.RETRY
+    assert op.move().result == OperationRoundResultEnum.RETRY
+    op.ctx.controller.btn_tap.assert_not_called()
+    op.last_screenshot_time = 102
+    op.move()
+    op.ctx.controller.btn_tap.assert_called_once_with('dpad_right')
+
+
+@pytest.mark.parametrize('moved', [True, False])
+def test_event_only_crisis_requires_displacement(monkeypatch: pytest.MonkeyPatch, moved: bool) -> None:
+    board = _board((440, 590, 740, 890), 0)
+    board.nodes[1].entry = HollowZeroEntry('0040-危机')
+    after = _board((150, 330, 510, 690), 1) if moved else board
+    context = SimpleNamespace(controller=Mock(), withered_domain=Mock())
+    explore = hollow_eval_board.GamepadHollowEvalExplore(context)
+    explore._after_round_wait = Mock()
+    explore.save_screenshot = Mock()
+    explore._combat_wait_until = 10
+    explore.last_screenshot_time = 100
+    explore.event.identify_entry = Mock(return_value=None)
+    explore.event.try_respond = Mock(return_value=None)
+    explore.step._after_round_wait = Mock()
+    explore.step.save_screenshot = Mock()
+    explore.step.direction = (1, 0)
+    explore.step.before_board = board
+    explore.step.before = _board_cells(board)
+    explore.step.moved_node = board.nodes[1]
+    explore.step.active_board = Mock(return_value=after)
+    monkeypatch.setattr(hollow_eval_board, 'is_native_battle', Mock(return_value=False))
+    monkeypatch.setattr(hollow_eval_board.time, 'monotonic', Mock(return_value=50))
+    assert explore.explore().is_fail is not moved
+    assert explore.completed == int(moved)
+    context.controller.btn_tap.assert_not_called()
+
+
+def test_elite_helper_requires_shop_lane_and_icon() -> None:
+    from one_dragon.base.matcher.template_matcher import TemplateMatcher
+    from one_dragon.base.screen.template_loader import TemplateLoader
+
+    loader = TemplateLoader()
+    op = GamepadHollowEvalStep(SimpleNamespace(tm=TemplateMatcher(loader)))
+    op.last_screenshot = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    nodes = [HollowZeroMapNode(Rect(x, 345, x + 256, 604), HollowZeroEntry(name), confidence=0.98)
+             for x, name in zip((560, 830, 1100), ('0000-当前', '0001-未知', '0019-邦布商人'), strict=True)]
+    board = HollowZeroMap(nodes, 0, {0: [1], 1: [0, 2], 2: [1]})
+    assert not op._elite_helper(board, nodes[1])
+    icon = loader.get_template('ios_gamepad', 'hollow_elite_bangboo').raw
+    op.last_screenshot[416:416 + icon.shape[0], 860:860 + icon.shape[1]] = icon
+    assert op._elite_helper(board, nodes[1])
+    nodes[2].entry = HollowZeroEntry('0002-危机')
+    assert not op._elite_helper(board, nodes[1])
+
+
+def test_portal_requires_changed_stable_layout_on_same_floor() -> None:
+    op = GamepadHollowEvalStep(SimpleNamespace())
+    op._before_floor = op.floor = 2
+    op.direction = (0, -1)
+    op.moved_node = SimpleNamespace(entry=SimpleNamespace(entry_name='传送点'))
+    op.before = {(0, -1): '传送点', (1, 0): '空白未通行'}
+    cells = {(i, 0): name for i, name in enumerate(
+        ['危机', '失联', '呼叫增援', '齿轮硬币箱', '房屋残骸', '通道'], start=1)}
+    assert not op._same_floor_portal(op.before)
+    assert not op._same_floor_portal(cells)
+    assert op._same_floor_portal(cells)
+    op.floor = 3
+    assert not op._same_floor_portal(cells)
+    op.floor = 2
+    op.moved_node.entry.entry_name = '危机'
+    assert not op._same_floor_portal(cells)

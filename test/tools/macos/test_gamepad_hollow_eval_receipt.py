@@ -107,3 +107,30 @@ def test_exit_keeps_distinct_in_run_receipts_when_settlement_has_no_merit() -> N
     op.save_screenshot = Mock(return_value='街区')
     op._settlement = '无业绩的终止结算'
     assert op._returned().data['merit_increase'] == 80
+
+
+def test_licence_animation_retries_only_same_settlement_once() -> None:
+    ctx = SimpleNamespace(controller=Mock(), ocr=Mock())
+    ctx.ocr.run_ocr.return_value = {}
+    op = GamepadHollowEvalFinish(ctx, {})
+    op._after_round_wait = Mock()
+    op.save_screenshot = Mock(return_value='结算')
+    op._read_settlement_merit = Mock(return_value=(True, 150))
+    op.navigation._read_area = Mock(side_effect=lambda screen, key: (None, {
+        '手柄-速刷结算标题': {'施工废墟·内部': [], 'MISSION FAILED': []},
+        '手柄-速刷结算进度': {'执照等级': [], '空洞层数': []},
+        '手柄-速刷完成按键': {'B完成': []},
+    }[key]))
+    for ts in (10, 10, 11):
+        op.last_screenshot_time = ts
+        op._finish_settlement()
+    ctx.controller.btn_tap.assert_called_once_with('east')
+    op._read_settlement_merit.return_value = (True, 30)
+    op.last_screenshot_time = 14
+    op._finish_settlement()
+    ctx.controller.btn_tap.assert_called_once()
+    op._read_settlement_merit.return_value = (True, 150)
+    for ts in (15, 20):
+        op.last_screenshot_time = ts
+        op._finish_settlement()
+    assert [call.args for call in ctx.controller.btn_tap.call_args_list] == [('east',), ('east',)]
