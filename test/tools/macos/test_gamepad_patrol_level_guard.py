@@ -332,3 +332,20 @@ def test_archived_level_frame_uses_real_ocr(op: GamepadAreaPatrol, monkeypatch: 
         assert op.last_screenshot is not None and op._level_matches()
     finally:
         matcher.cleanup()
+
+
+@pytest.mark.parametrize(('x', 'expected'), [(17, (81, 60)), (50, None)])
+def test_patrol_charge_icon_six_is_only_ignored_in_icon_region(
+    plan: ChargePlanItem, monkeypatch: pytest.MonkeyPatch, x: int, expected: tuple[int, int] | None,
+) -> None:
+    from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
+
+    ctx = SimpleNamespace(controller=Mock(), run_context=Mock(), current_instance_idx=2)
+    operation = GamepadAreaPatrol(ctx, plan, config=Mock())
+    icon = MatchResultList(only_best=False)
+    icon.append(MatchResult(1, x, 14, 26, 17))
+    monkeypatch.setattr(area_patrol, 'read_preset_area',
+                        lambda *_args: (object(), {'81/60': [object()], '6': icon}))
+    assert operation._charge() == expected
+    monkeypatch.setattr(area_patrol, 'read_preset_area', lambda *_args: (object(), {'6': icon}))
+    assert operation._charge() is None
