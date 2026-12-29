@@ -32,6 +32,20 @@ def test_missing_slash_requires_two_matching_unfinished_reads() -> None:
     ocr.run_ocr_single_line.assert_not_called()
 
 
+def test_bright_weekly_card_slash_confirmed_by_two_high_threshold_reads() -> None:
+    """浅灰卡片在高阈值成对复读同一未完成数字才放行。"""
+    ocr = Mock()
+    operation = GamepadRiduWeekly(SimpleNamespace(
+        controller=Mock(), ocr=ocr, run_context=Mock(), current_instance_idx=2,
+    ))
+    cell = np.full((200, 300, 3), 180, dtype=np.uint8)
+    tight = np.full((40, 70, 3), 200, dtype=np.uint8)
+    ocr.run_ocr_single_line.side_effect = ['2/4', '214', '2/4', '2/4']
+    assert operation._confirmed_unfinished_progress(cell, ['电量消耗', '214'], tight)
+    ocr.run_ocr_single_line.side_effect = ['2/4', '2/2', '214']
+    assert not operation._confirmed_unfinished_progress(cell, ['电量消耗', '214'], tight)
+
+
 def test_actual_weekly_no_reward_and_confirmed_return(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
