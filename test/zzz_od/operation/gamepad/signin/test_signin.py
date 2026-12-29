@@ -160,6 +160,35 @@ def test_stalled_progress_does_not_keep_shaking(
     assert operation.ctx.controller.btn_release.call_count == 36
 
 
+def test_slow_increasing_progress_continues_past_three_rounds(
+    operation: GamepadDailySignIn, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """低速递增的真实百分数可继续，仍由总轮数和停滞保护收尾。"""
+    for progress in (0, 12, 26, 39, 52, 65, 78, 91):
+        set_frame(operation, 'ios_divine_zero')
+        monkeypatch.setattr(operation, '_progress', lambda: progress)
+        assert not operation.collect().is_fail
+    assert operation._rotation_rounds == 8
+    assert operation.ctx.controller.btn_press.call_count == 96
+    set_frame(operation, 'ios_divine_zero')
+    monkeypatch.setattr(operation, '_progress', lambda: 100)
+    assert not operation.collect().is_fail
+    assert operation.ctx.controller.btn_press.call_count == 96
+
+
+def test_unreadable_progress_retains_three_round_limit(
+    operation: GamepadDailySignIn, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """动态百分数始终不可读时保留原有限尝试次数。"""
+    monkeypatch.setattr(operation, '_progress', lambda: None)
+    for _ in range(3):
+        set_frame(operation, 'ios_divine_zero')
+        assert not operation.collect().is_fail
+    set_frame(operation, 'ios_divine_zero')
+    assert operation.collect().is_fail
+    assert operation.ctx.controller.btn_press.call_count == 36
+
+
 def test_stable_prompt_allows_rotation_without_percentage(
     operation: GamepadDailySignIn, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
