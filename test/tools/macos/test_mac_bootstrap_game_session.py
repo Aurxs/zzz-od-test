@@ -785,6 +785,28 @@ def test_star_journey_login_event_only_returns_with_full_evidence(
     session.pointer.click.assert_not_called()
 
 
+@pytest.mark.parametrize('missing', ['', '星途赴约', '剩余', 'DAYS', '07', 'REWARD', '已领取', 'B', '返回'])
+def test_star_journey_last_day_return_only(session: SimpleNamespace, missing: str) -> None:
+    """最后一天没有未解锁卡片，仍须确认签到页特征，只按 B 返回。"""
+    event = {
+        '登录后-活动说明': '星途赴约 剩余13天',
+        '登录后-活动卡片': 'DAYS 01 02 03 07 已领取 REWARD',
+        '登录后-活动按键': 'A 选择 B 返回',
+    }
+    if missing:
+        event = {key: value.replace(missing, '') for key, value in event.items()}
+    for _ in range(2):
+        show(session, 'event', event)
+        session.operation.prepare_session()
+    if missing:
+        session.controller.btn_tap.assert_not_called()
+    else:
+        session.controller.btn_tap.assert_called_once_with('east')
+        show(session, 'world-gamepad', {'大世界-手柄提示': 'LT'})
+        assert session.operation.prepare_session().is_success
+    session.pointer.click.assert_not_called()
+
+
 def test_hot_team_management_requires_fresh_guide_and_world(
     session: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
