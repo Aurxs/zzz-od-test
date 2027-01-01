@@ -761,6 +761,32 @@ def test_story_early_unlock_returns_once_only_with_back_hint(session: SimpleName
     session.pointer.click.assert_not_called()
 
 
+@pytest.mark.parametrize('card_status', ['未解锁', '已领取'])
+@pytest.mark.parametrize('missing', ['', '惊喜派送中', '剩余', 'DAYS', '07', '卡片状态', 'B', '返回'])
+def test_surprise_delivery_login_event_returns_only_with_full_evidence(
+    session: SimpleNamespace, missing: str, card_status: str,
+) -> None:
+    """惊喜派送中仅发送一次 B；不领取，完整画面证据不足时不猜按键。"""
+    event = {
+        '登录后-活动说明': '惊喜派送中 剩余09天',
+        '登录后-活动卡片': f'DAYS 02 03 07 ×200 ×300 领取 {card_status}',
+        '登录后-活动按键': 'A 选择 B 返回',
+    }
+    if missing:
+        token = card_status if missing == '卡片状态' else missing
+        event = {key: value.replace(token, '') for key, value in event.items()}
+    for _ in range(2):
+        show(session, 'event', event)
+        session.operation.prepare_session()
+    if missing:
+        session.controller.btn_tap.assert_not_called()
+    else:
+        session.controller.btn_tap.assert_called_once_with('east')
+        show(session, 'world-gamepad', {'大世界-手柄提示': 'LT'})
+        assert session.operation.prepare_session().is_success
+    session.pointer.click.assert_not_called()
+
+
 @pytest.mark.parametrize('missing', ['', '星途赴约', '剩余', '未解锁', 'B', '返回'])
 def test_star_journey_login_event_only_returns_with_full_evidence(
     session: SimpleNamespace, missing: str,
